@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add support for handling TurboJPEG warnings during decompression ([#45](https://github.com/honzasp/rust-turbojpeg/pull/45)):
+    - Add `Decompressor::set_accept_warnings()`
+    - Add `Decompressor::warning()`
+
 ## 1.5.1 -- 2026-07-25
 
 - Update `Cargo.toml` to fix the documentation build on docs.rs

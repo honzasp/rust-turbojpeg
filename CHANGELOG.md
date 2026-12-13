@@ -10,6 +10,7 @@
     - Add `Compressor::set_max_memory()`
     - Add `Decompressor::set_max_memory()`
     - Add `Transformer::set_max_memory()`
+- Fix a soundness bug caused by overflow in `Image::assert_valid()` ([#48](https://github.com/honzasp/rust-turbojpeg/issues/48))
 
 ## 1.5.1 -- 2026-07-25
 

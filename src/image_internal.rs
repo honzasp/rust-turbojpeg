@@ -59,11 +59,15 @@ impl<T> Image<T> {
 
     pub(crate) fn assert_valid(&self, pixels_len: usize) {
         let Image { pixels: _, width, pitch, height, format } = *self;
-        assert!(pitch >= width*format.size(),
+        assert!(pitch >= width.strict_mul(format.size()),
             "pitch {} is too small for width {} and pixel format {:?}", pitch, width, format);
-        assert!(height == 0 || pitch*(height - 1) + width*format.size() <= pixels_len,
-            "pixels length {} is too small for width {}, height {}, pitch {} and pixel format {:?}",
-            pixels_len, width, height, pitch, format);
+        if height != 0 {
+            let min_len = pitch.strict_mul(height - 1).strict_add(width.strict_mul(format.size()));
+            assert!(pixels_len >= min_len,
+                "pixels length {} is too small for width {}, height {}, pitch {} and pixel format {:?}",
+                pixels_len, width, height, pitch, format,
+            );
+        }
     }
 }
 
@@ -481,5 +485,52 @@ pub fn yuv_plane_len(
         Ok(0) => Err(Error::OutOfBounds),
         Ok(len) => Ok(len),
         Err(_) => Err(Error::IntegerOverflow("yuv plane size")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // https://github.com/honzasp/rust-turbojpeg/issues/48
+
+    #[test]
+    #[should_panic = "overflow"]
+    fn test_assert_valid_width_overflow() {
+        let img = Image {
+            pixels: &[] as &[u8],
+            width: 1 << (usize::BITS - 1),
+            pitch: 1 << (usize::BITS - 1),
+            height: 1,
+            format: PixelFormat::RGB,
+        };
+        img.assert_valid(1)
+    }
+
+    #[test]
+    #[should_panic = "overflow"]
+    fn test_assert_valid_height_overflow() {
+        let img = Image {
+            pixels: &[] as &[u8],
+            width: 2,
+            pitch: 6,
+            height: 1 << (usize::BITS - 1),
+            format: PixelFormat::RGB,
+        };
+        img.assert_valid(1)
+    }
+
+    #[test]
+    #[should_panic = "overflow"]
+    fn test_assert_valid_pitch_overflow() {
+        let pixels = [0u8; 4];
+        let img = Image {
+            pixels: &pixels[..] as &[u8],
+            width: 1,
+            pitch: 1 << (usize::BITS - 1),
+            height: 3,
+            format: PixelFormat::RGB,
+        };
+        img.assert_valid(pixels.len())
     }
 }

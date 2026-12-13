@@ -59,10 +59,15 @@ impl<T> Image<T> {
 
     pub(crate) fn assert_valid(&self, pixels_len: usize) {
         let Image { pixels: _, width, pitch, height, format } = *self;
-        assert!(pitch >= width.strict_mul(format.size()),
-            "pitch {} is too small for width {} and pixel format {:?}", pitch, width, format);
+        let row_size = width.checked_mul(format.size()).expect("row size overflow");
+        assert!(pitch >= row_size,
+            "pitch {} is too small for width {} and pixel format {:?}",
+            pitch, width, format
+        );
         if height != 0 {
-            let min_len = pitch.strict_mul(height - 1).strict_add(width.strict_mul(format.size()));
+            let min_len = pitch.checked_mul(height - 1)
+                .and_then(|x| x.checked_add(row_size))
+                .expect("image size overflow");
             assert!(pixels_len >= min_len,
                 "pixels length {} is too small for width {}, height {}, pitch {} and pixel format {:?}",
                 pixels_len, width, height, pitch, format,

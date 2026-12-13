@@ -222,6 +222,16 @@ impl Transformer {
         Ok(Self { handle })
     }
 
+    /// Set the memory limit for intermediate buffers.
+    ///
+    /// The memory limit is passed as bytes, but this function will round it up to an integer
+    /// multiple of 1 MiB (1024 * 1024 bytes) to pass it to TurboJPEG. The minimum limit is 1 MiB.
+    /// If set to `None`, no limit is applied (default).
+    #[doc(alias = "TJPARAM_MAXMEMORY")]
+    pub fn set_max_memory(&mut self, max_bytes: Option<usize>) -> Result<()> {
+        self.handle.set_max_memory(max_bytes)
+    }
+
     /// Apply a transformation to the compressed JPEG.
     ///
     /// This is the main transformation method, which gives you full control of the output buffer. If

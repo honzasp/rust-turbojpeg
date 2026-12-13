@@ -228,6 +228,37 @@ impl Compressor {
         self.handle.set(raw::TJPARAM_TJPARAM_ARITHMETIC, arithmetic as libc::c_int)
     }
 
+    /// Set the memory limit for intermediate buffers.
+    ///
+    /// This limits the size of intermediate memory buffers that TurboJPEG will use for progressive
+    /// or lossles JPEG encoding and Huffman table optimization.
+    ///
+    /// The memory limit is passed as bytes, but this function will round it up to an integer
+    /// multiple of 1 MiB (1024 * 1024 bytes) to pass it to TurboJPEG. The minimum limit is 1 MiB.
+    /// If set to `None`, no limit is applied (default).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// let image = turbojpeg::Image::mandelbrot(2000, 2000, turbojpeg::PixelFormat::RGB);
+    /// let mut compressor = turbojpeg::Compressor::new()?;
+    /// compressor.set_progressive(true)?;
+    ///
+    /// // compressing a progressive JPEG with low memory limit fails
+    /// compressor.set_max_memory(Some(1024 * 1024))?;
+    /// assert!(compressor.compress_to_vec(image.as_deref()).is_err());
+    ///
+    /// // but it succeeds if the memory limit is high enough
+    /// compressor.set_max_memory(Some(10 * 1024 * 1024))?;
+    /// assert!(compressor.compress_to_vec(image.as_deref()).is_err());
+    ///
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[doc(alias = "TJPARAM_MAXMEMORY")]
+    pub fn set_max_memory(&mut self, max_bytes: Option<usize>) -> Result<()> {
+        self.handle.set_max_memory(max_bytes)
+    }
+
     /// Compresses the `image` into `output` buffer.
     ///
     /// This is the main compression method, which gives you full control of the output buffer. If

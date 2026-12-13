@@ -332,6 +332,7 @@ impl Decompressor {
     /// output image.
     ///
     /// When enabled, the decompressor will use the fastest available upsampling algorithm.
+    #[doc(alias = "TJPARAM_FASTUPSAMPLE")]
     pub fn set_fast_upsample(&mut self, fast_upsample: bool) -> Result<()> {
         self.handle.set(raw::TJPARAM_TJPARAM_FASTUPSAMPLE, fast_upsample as libc::c_int)
     }
@@ -364,9 +365,45 @@ impl Decompressor {
     /// assert!(decompressor.decompress(&jpeg_data, image.as_deref_mut()).is_ok());
     ///
     /// # Ok::<(), Box<dyn std::error::Error>>(())
+    // TODO: change this method to accept `Option<u32>` instead of treating 0 as no limit
+    #[doc(alias = "TJPARAM_SCANLIMIT")]
     pub fn set_scan_limit(&mut self, scan_limit: u32) -> Result<()> {
         let scan_limit = scan_limit.try_into().map_err(|_| Error::IntegerOverflow("scan limit"))?;
         self.handle.set(raw::TJPARAM_TJPARAM_SCANLIMIT, scan_limit)
+    }
+
+    /// Set the memory limit for intermediate buffers.
+    ///
+    /// This limits the size of intermediate memory buffers that TurboJPEG will use for progressive
+    /// JPEG decoding.
+    ///
+    /// The memory limit is passed as bytes, but this function will round it up to an integer
+    /// multiple of 1 MiB (1024 * 1024 bytes) to pass it to TurboJPEG. The minimum limit is 1 MiB.
+    /// If set to `None`, no limit is applied (default).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// // compress an image with progressive encoding
+    /// let mut image = turbojpeg::Image::mandelbrot(500, 500, turbojpeg::PixelFormat::RGB);
+    /// let mut compressor = turbojpeg::Compressor::new()?;
+    /// compressor.set_progressive(true)?;
+    /// let jpeg_data = compressor.compress_to_vec(image.as_deref())?;
+    ///
+    /// // decompressing with low memory limit fails
+    /// let mut decompressor = turbojpeg::Decompressor::new()?;
+    /// decompressor.set_max_memory(Some(1024 * 1024))?;
+    /// assert!(decompressor.decompress(&jpeg_data, image.as_deref_mut()).is_err());
+    ///
+    /// // but it succeeds when the memory limit is high enough
+    /// decompressor.set_max_memory(Some(10 * 1024 * 1024))?;
+    /// assert!(decompressor.decompress(&jpeg_data, image.as_deref_mut()).is_ok());
+    ///
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[doc(alias = "TJPARAM_MAXMEMORY")]
+    pub fn set_max_memory(&mut self, max_bytes: Option<usize>) -> Result<()> {
+        self.handle.set_max_memory(max_bytes)
     }
 
     /// Decompress a JPEG image in `jpeg_data` into `output`.

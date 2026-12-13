@@ -45,6 +45,19 @@ impl Handle {
         Ok(())
     }
 
+    pub fn set_max_memory(&mut self, max_bytes: Option<usize>) -> Result<()> {
+        let max_memory: i32 = match max_bytes {
+            Some(max_bytes) => {
+                let max_mib = max_bytes.div_ceil(1024 * 1024).max(1);
+                // if the memory limit in MiB overflows `i32`, it is so large that we can just set
+                // no limit
+                max_mib.try_into().unwrap_or(0)
+            },
+            None => 0,
+        };
+        self.set(raw::TJPARAM_TJPARAM_MAXMEMORY, max_memory)
+    }
+
     pub fn set_scaling_factor(&mut self, scaling_factor: raw::tjscalingfactor) -> Result<()> {
         let res = unsafe { raw::tj3SetScalingFactor(self.ptr, scaling_factor) };
         if res != 0 {

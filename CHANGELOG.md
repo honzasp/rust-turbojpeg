@@ -5,6 +5,11 @@
 - Add support for handling TurboJPEG warnings during decompression ([#45](https://github.com/honzasp/rust-turbojpeg/pull/45)):
     - Add `Decompressor::set_accept_warnings()`
     - Add `Decompressor::warning()`
+- Add support for limits on intermediate buffers (requested in
+  [#46](https://github.com/honzasp/rust-turbojpeg/pull/46))
+    - Add `Compressor::set_max_memory()`
+    - Add `Decompressor::set_max_memory()`
+    - Add `Transformer::set_max_memory()`
 
 ## 1.5.1 -- 2026-07-25
 

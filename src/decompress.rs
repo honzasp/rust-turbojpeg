@@ -450,7 +450,7 @@ impl Decompressor {
         let jpeg_data_len: raw::size_t = jpeg_data.len().try_into()
             .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
 
-        self.check_output_size(jpeg_data, width, height)?;
+        self.check_output_size(jpeg_data, width, height, None)?;
 
         self.run(|handle| unsafe {
             raw::tj3Decompress8(
@@ -501,14 +501,14 @@ impl Decompressor {
     #[doc(alias = "tj3DecompressToYUV8")]
     pub fn decompress_to_yuv(&mut self, jpeg_data: &[u8], output: YuvImage<&mut [u8]>) -> Result<()> {
         output.assert_valid(output.pixels.len());
-        let YuvImage { pixels, width, align, height, subsamp: _ } = output;
+        let YuvImage { pixels, width, align, height, subsamp } = output;
         let width: libc::c_int = width.try_into().map_err(|_| Error::IntegerOverflow("width"))?;
         let align: libc::c_int = align.try_into().map_err(|_| Error::IntegerOverflow("align"))?;
         let height: libc::c_int = height.try_into().map_err(|_| Error::IntegerOverflow("height"))?;
         let jpeg_data_len: raw::size_t = jpeg_data.len().try_into()
             .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
 
-        self.check_output_size(jpeg_data, width, height)?;
+        self.check_output_size(jpeg_data, width, height, Some(subsamp))?;
 
         self.run(|handle| unsafe {
             raw::tj3DecompressToYUV8(
@@ -519,7 +519,13 @@ impl Decompressor {
         })
     }
 
-    fn check_output_size(&mut self, jpeg_data: &[u8], width: libc::c_int, height: libc::c_int) -> Result<()> {
+    fn check_output_size(
+        &mut self,
+        jpeg_data: &[u8],
+        width: libc::c_int,
+        height: libc::c_int,
+        subsamp: Option<Subsamp>
+    ) -> Result<()> {
         let header = self.read_header(jpeg_data)?;
 
         if header.is_lossless && self.scaling_factor != ScalingFactor::ONE {
@@ -530,6 +536,12 @@ impl Decompressor {
 
         if width < scaled_width as i32 || height < scaled_height as i32 {
             return Err(Error::OutputTooSmall(scaled_width as i32, scaled_height as i32))
+        }
+
+        if let Some(subsamp) = subsamp {
+            if subsamp != header.subsamp {
+                return Err(Error::SubsampleMismatch(subsamp, header.subsamp))
+            }
         }
 
         Ok(())
@@ -666,4 +678,42 @@ pub fn decompress_to_yuv(jpeg_data: &[u8]) -> Result<YuvImage<Vec<u8>>> {
 pub fn read_header(jpeg_data: &[u8]) -> Result<DecompressHeader> {
     let mut decompressor = Decompressor::new()?;
     decompressor.read_header(jpeg_data)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Compressor, yuv_pixels_len};
+    use super::*;
+
+    // https://github.com/honzasp/rust-turbojpeg/issues/47
+    #[test]
+    fn test_decompress_to_yuv_subsamp_mismatch() {
+        let (w, h) = (32usize, 16usize);
+        let mut c = Compressor::new().unwrap();
+        c.set_subsamp(Subsamp::None).unwrap(); // 4:4:4 JPEG
+        c.set_quality(90).unwrap();
+        let img = Image::mandelbrot(w, h, PixelFormat::RGB);
+        let jpeg = c.compress_to_vec(img.as_deref()).unwrap();
+
+        let len444 = yuv_pixels_len(w, 4, h, Subsamp::None).unwrap();
+        let len420 = yuv_pixels_len(w, 4, h, Subsamp::Sub2x2).unwrap();
+        println!("len444={len444} len420={len420} delta={}", len444 - len420);
+
+        const GUARD: usize = 1024;
+        let mut buf = vec![0xA5u8; len420 + GUARD];
+        let yuv = YuvImage {
+            pixels: &mut buf[..len420],
+            width: w, align: 4, height: h,
+            subsamp: Subsamp::Sub2x2, // declared smaller than the real 4:4:4
+        };
+        let mut d = Decompressor::new().unwrap();
+        let res = d.decompress_to_yuv(&jpeg, yuv);
+        println!("decompress_to_yuv -> {res:?}");
+
+        let guard = &buf[len420..];
+        let corrupted = guard.iter().filter(|&&b| b != 0xA5).count();
+        let last = guard.iter().rposition(|&b| b != 0xA5);
+        println!("guard corrupted: {corrupted} bytes, last at +{last:?}");
+        assert!(corrupted == 0);
+    }
 }

@@ -394,6 +394,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// An error that can occur in TurboJPEG.
 #[derive(thiserror::Error, Debug)]
 #[non_exhaustive]
+// TODO: switch from tuple variants (unnamed fields) to struct variants (named fields).
 pub enum Error {
     /// TurboJPEG returned an error message.
     #[error("TurboJPEG error: {0}")]
@@ -428,5 +429,10 @@ pub enum Error {
     /// Arguments to a TurboJPEG function were out of bounds.
     #[error("arguments to a TurboJPEG function were out of bounds")]
     OutOfBounds,
+
+    /// When decompressing a YUV image, the expected chrominance subsampling was different from the
+    /// actual.
+    #[error("output image has {0:?} subsampling, but the decompressed image has {1:?} subsampling")]
+    SubsampleMismatch(Subsamp, Subsamp),
 }
 

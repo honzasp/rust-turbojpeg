@@ -164,17 +164,17 @@ impl Decompressor {
 
     /// Accept JPEG data that decodes with warnings, such as truncated or slightly corrupt files.
     ///
-    /// By default (`false`), any warning from libjpeg makes [`read_header()`][Self::read_header],
+    /// By default (`false`), any warning from TurboJPEG makes [`read_header()`][Self::read_header],
     /// [`decompress()`][Self::decompress] and [`decompress_to_yuv()`][Self::decompress_to_yuv]
-    /// return an error. When enabled, they succeed if libjpeg only warned, and
+    /// return an error. When enabled, these methods succeed if TurboJPEG only warned, and
     /// [`warning()`][Self::warning] returns the first warning so that the caller can decide whether
     /// the output is usable. Fatal errors are still returned as errors.
     ///
-    /// libjpeg reports only the first warning of each call, so later warnings in the same data are
+    /// TurboJPEG reports only the first warning of each call, so later warnings in the same data are
     /// not visible. TurboJPEG also reports a fatal error that follows a warning as a warning, with
     /// the fatal error's message. `read_header()` detects this because no header was read, but the
-    /// decompression functions then succeed with incomplete output. Callers that accept only
-    /// libjpeg's warning messages are unaffected.
+    /// decompression functions then succeed with incomplete output. It is up to the caller to
+    /// examine the warning message and decide whether the data is usable or not.
     ///
     /// # Example
     ///
@@ -209,6 +209,7 @@ impl Decompressor {
     /// The first warning of the last successful call when warnings are accepted.
     ///
     /// See [`set_accept_warnings()`][Self::set_accept_warnings].
+    #[doc(alias = "tj3GetErrorStr")]
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
     }

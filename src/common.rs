@@ -397,6 +397,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     /// TurboJPEG returned an error message.
     #[error("TurboJPEG error: {0}")]
+    #[doc(alias = "tjGetErrorStr")]
     TurboJpegError(String),
 
     /// TurboJPEG unexpectedly returned a null pointer, prehaps because it ran out of memory.

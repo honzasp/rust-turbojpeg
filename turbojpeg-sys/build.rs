@@ -166,7 +166,8 @@ fn build_vendor(link_kind: LinkKind) -> Result<Library> {
 
     // libjpeg-turbo links its static libraries with the static C run-time by default, which clashes
     // with Rust's dynamic C run-time on MSVC. Use the run-time that Rust links instead.
-    if env("CARGO_CFG_TARGET_ENV").unwrap() == "msvc" {
+    let is_msvc = env("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";
+    if is_msvc {
         let crt_static = env::var("CARGO_CFG_TARGET_FEATURE")
             .is_ok_and(|features| features.split(',').any(|feature| feature == "crt-static"));
         cmake.define("WITH_CRT_DLL", "ON");
@@ -190,9 +191,6 @@ fn build_vendor(link_kind: LinkKind) -> Result<Library> {
 
     let lib_path = dst_path.join("lib");
     let include_path = dst_path.join("include");
-
-    let is_msvc = env("CARGO_CFG_TARGET_ENV").unwrap() == "msvc";
-
     println!("cargo:rustc-link-search=native={}", lib_path.display());
     println!("cargo:rustc-link-lib={}=turbojpeg{}", match link_kind {
         LinkKind::Static | LinkKind::Default => "static",

@@ -453,11 +453,15 @@ impl<T> YuvPlanesImage<T> {
     }
 }
 
+/// Component of a YUV image.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(i32)]
 pub enum YuvComponent {
+    /// Y component (luminance).
     Y = 0,
+    /// U component (chrominance).
     U = 1,
+    /// V component (chrominance).
     V = 2,
 }
 

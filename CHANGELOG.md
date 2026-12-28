@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose `YuvComponent`
+
 ## 1.6.0 -- 2026-12-13
 
 - Add support for handling TurboJPEG warnings during decompression ([#45](https://github.com/honzasp/rust-turbojpeg/pull/45)):

@@ -721,3 +721,46 @@ pub fn compressed_buf_len(width: usize, height: usize, subsamp: Subsamp) -> Resu
     let len = len.try_into().map_err(|_| Error::IntegerOverflow("buf len"))?;
     Ok(len)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a grayscale image has only the Y plane, so the U and V planes are empty
+    #[test]
+    fn test_compress_yuv_planes_gray() {
+        let (width, height) = (32usize, 16usize);
+        let y_plane = vec![128u8; width * height];
+        let image = YuvPlanesImage {
+            y_plane: &y_plane[..],
+            u_plane: &[][..],
+            v_plane: &[][..],
+            width,
+            height,
+            y_stride: width,
+            u_stride: 0,
+            v_stride: 0,
+            subsamp: Subsamp::Gray,
+        };
+        let jpeg_data = compress_yuv_planes(&image, 90).unwrap();
+
+        let header = crate::read_header(&jpeg_data).unwrap();
+        assert_eq!((header.width, header.height), (width, height));
+        assert_eq!(header.subsamp, Subsamp::Gray);
+        assert_eq!(header.colorspace, Colorspace::Gray);
+    }
+
+    #[test]
+    fn test_buf_len_uses_current_subsamp() {
+        let (width, height) = (640, 480);
+        let mut compressor = Compressor::new().unwrap();
+        for subsamp in [Subsamp::None, Subsamp::Sub2x1, Subsamp::Sub2x2, Subsamp::Gray] {
+            compressor.set_subsamp(subsamp).unwrap();
+            assert_eq!(
+                compressor.buf_len(width, height).unwrap(),
+                compressed_buf_len(width, height, subsamp).unwrap(),
+                "wrong length for {:?}", subsamp,
+            );
+        }
+    }
+}

@@ -685,7 +685,7 @@ mod tests {
     use crate::{Compressor, yuv_pixels_len};
     use super::*;
 
-    // https://github.com/honzasp/rust-turbojpeg/issues/47
+    // https://github.com/honzasp/rust-turbojpeg/issues/54
     #[test]
     fn test_decompress_to_yuv_subsamp_mismatch() {
         let (w, h) = (32usize, 16usize);
@@ -715,5 +715,47 @@ mod tests {
         let last = guard.iter().rposition(|&b| b != 0xA5);
         println!("guard corrupted: {corrupted} bytes, last at +{last:?}");
         assert!(corrupted == 0);
+    }
+
+    // A JPEG datastream without an image ("tables-only") is valid, but it has no header that we could
+    // return. `tj3DecompressHeader()` succeeds and keeps the parameters from the previous image.
+    //
+    // https://github.com/honzasp/rust-turbojpeg/issues/55
+    #[test]
+    fn test_read_header_tables_only_after_image() {
+        let tables_only = [0xff, 0xd8, 0xff, 0xd9]; // SOI, EOI
+        let image = Image::mandelbrot(32, 16, PixelFormat::RGB);
+        let jpeg_data = Compressor::new().unwrap().compress_to_vec(image.as_deref()).unwrap();
+
+        // without a previous image, this is an error
+        let mut decompressor = Decompressor::new().unwrap();
+        let result = decompressor.read_header(&tables_only);
+        assert!(result.is_err(), "returned {:?} from a new decompressor", result);
+
+        // a previous image must not change that
+        decompressor.read_header(&jpeg_data).unwrap();
+        let result = decompressor.read_header(&tables_only);
+        assert!(result.is_err(), "returned {:?} after reading an image", result);
+    }
+
+    // An accepted warning that is followed by a fatal error must not hide the error, even when the
+    // decompressor still has the parameters from the previous image.
+    //
+    // https://github.com/honzasp/rust-turbojpeg/issues/55
+    #[test]
+    fn test_read_header_fatal_error_after_warning_after_image() {
+        let bad_jpeg_data = [
+            0xff, 0xd8, // SOI
+            0x00, 0x00, // extraneous bytes (warning)
+            0xff, 0xc5, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, // SOF5, not supported (fatal error)
+        ];
+        let image = Image::mandelbrot(32, 16, PixelFormat::RGB);
+        let jpeg_data = Compressor::new().unwrap().compress_to_vec(image.as_deref()).unwrap();
+
+        let mut decompressor = Decompressor::new().unwrap();
+        decompressor.set_accept_warnings(true);
+        decompressor.read_header(&jpeg_data).unwrap();
+        let result = decompressor.read_header(&bad_jpeg_data);
+        assert!(result.is_err(), "returned {:?} after reading an image", result);
     }
 }

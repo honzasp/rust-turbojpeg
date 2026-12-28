@@ -59,7 +59,7 @@ jobs:
           submodules: recursive
       - run: rustup component add clippy
       - uses: Swatinem/rust-cache@v1
-      - run: cargo clippy
+      - run: cargo clippy --all --all-targets
 
   test:
     runs-on: ubuntu-26.04
@@ -71,6 +71,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
+      - run: cargo test --features=image
+
+  test-valgrind:
+    runs-on: ubuntu-26.04
+    steps:
+      - run: sudo apt update && sudo apt install -y nasm valgrind
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-valgrind
+      - run: cargo valgrind test --test soundness
 
   examples:
     runs-on: ubuntu-26.04

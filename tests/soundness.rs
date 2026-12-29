@@ -167,7 +167,9 @@ mod issue_51 {
 ///
 /// https://github.com/honzasp/rust-turbojpeg/issues/52
 mod issue_52 {
-    use turbojpeg::{Compressor, Decompressor, Image, PixelFormat, ScalingFactor, Subsamp, YuvImage};
+    use turbojpeg::{
+        Compressor, Decompressor, Error, Image, PixelFormat, ScalingFactor, Subsamp, YuvImage,
+    };
     use super::*;
 
     fn compress(width: usize, height: usize, subsamp: Subsamp) -> Vec<u8> {
@@ -201,8 +203,21 @@ mod issue_52 {
     #[test]
     fn decompress_to_yuv_scaled_411_reads_in_bounds() {
         // the Y plane is 4 bytes wide, but the temporary buffer has rows of 1 byte and 3 bytes in
-        // total, so the copy reads past its end
-        let pixels = decompress_scaled_yuv(1, 1, Subsamp::Sub4x1, ScalingFactor::ONE_EIGHTH);
+        // total, so the copy would read past its end and we must return an error
+        let scale = ScalingFactor::ONE_EIGHTH;
+        for width in [1, 8] {
+            let jpeg_data = compress(width, 1, Subsamp::Sub4x1);
+            let mut decompressor = Decompressor::new().unwrap();
+            decompressor.set_scaling_factor(scale).unwrap();
+            let mut yuv_image = zeroed_yuv(1, 1, 1, Subsamp::Sub4x1);
+            let result = decompressor.decompress_to_yuv(&jpeg_data, yuv_image.as_deref_mut());
+            assert!(matches!(result, Err(Error::CannotScaleNarrowYuv)), "returned {:?}", result);
+        }
+
+        // these are the closest cases that stay in bounds
+        let pixels = decompress_scaled_yuv(9, 1, Subsamp::Sub4x1, scale);
+        assert_initialized(&pixels);
+        let pixels = decompress_scaled_yuv(1, 1, Subsamp::Sub4x1, ScalingFactor::ONE_QUARTER);
         assert_initialized(&pixels);
     }
 

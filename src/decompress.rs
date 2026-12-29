@@ -467,6 +467,10 @@ impl Decompressor {
     /// be fully initialized by the caller. Use [`read_header()`](Decompressor::read_header) to
     /// determine the image size before calling this method.
     ///
+    /// Due to a bug in TurboJPEG versions prior to 3.2.2, images with 4:1:1 subsampling that are at
+    /// most 8 pixels wide cannot be decompressed with scaling factor 1/8, this returns
+    /// [`Error::CannotScaleNarrowYuv`].
+    ///
     /// # Example
     ///
     /// ```
@@ -508,15 +512,22 @@ impl Decompressor {
         let jpeg_data_len: raw::size_t = jpeg_data.len().try_into()
             .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
 
-        self.check_output_size(jpeg_data, width, height, Some(subsamp))?;
+        let header = self.check_output_size(jpeg_data, width, height, Some(subsamp))?;
+        if cannot_scale_narrow_yuv(&header, self.scaling_factor) {
+            return Err(Error::CannotScaleNarrowYuv)
+        }
 
-        self.run(|handle| unsafe {
+        let res = self.run(|handle| unsafe {
             raw::tj3DecompressToYUV8(
                 handle.as_ptr(),
                 jpeg_data.as_ptr(), jpeg_data_len,
                 pixels.as_mut_ptr(), align,
             )
-        })
+        });
+        // do this even if we return an error: TurboJPEG reports warnings after it has written the
+        // output
+        fill_yuv_padding(pixels, &header, self.scaling_factor, align as usize);
+        res
     }
 
     fn check_output_size(
@@ -525,7 +536,7 @@ impl Decompressor {
         width: libc::c_int,
         height: libc::c_int,
         subsamp: Option<Subsamp>
-    ) -> Result<()> {
+    ) -> Result<DecompressHeader> {
         let header = self.read_header(jpeg_data)?;
 
         if header.is_lossless && self.scaling_factor != ScalingFactor::ONE {
@@ -544,7 +555,7 @@ impl Decompressor {
             }
         }
 
-        Ok(())
+        Ok(header)
     }
 
     /// Get the list of scaling factors supported for decompression.
@@ -582,6 +593,58 @@ impl Decompressor {
         }
         list
     }
+}
+
+/// Would `tj3DecompressToYUV8()` read past the end of its temporary buffer?
+///
+/// See <https://github.com/honzasp/rust-turbojpeg/issues/52>
+fn cannot_scale_narrow_yuv(header: &DecompressHeader, scaling_factor: ScalingFactor) -> bool {
+    header.subsamp == Subsamp::Sub4x1 && header.width <= 8 && scaled_dct_size(scaling_factor) == 1
+}
+
+/// Fill the part of the Y plane that was not decoded by `tj3DecompressToYUV8()`.
+///
+/// The size of the Y plane is padded to a multiple of the subsampling factor, so with a scaling
+/// factor other than 1, it can be larger than the decoded DCT blocks. TurboJPEG before 3.2.2 then
+/// fills the rest of the plane with unrelated pixels or with uninitialized memory, which we must
+/// not expose. We replace it with the nearest decoded pixels. The U and V planes are never larger
+/// than the decoded blocks.
+///
+/// `header` must be the unscaled header of the JPEG image: TurboJPEG uses it to lay out the planes,
+/// even if the output image is larger.
+///
+/// See <https://github.com/honzasp/rust-turbojpeg/issues/52>
+fn fill_yuv_padding(
+    pixels: &mut [u8],
+    header: &DecompressHeader,
+    scaling_factor: ScalingFactor,
+    align: usize,
+) {
+    let scaled = header.scaled(scaling_factor);
+    let plane_width = scaled.width.next_multiple_of(header.subsamp.width());
+    let plane_height = scaled.height.next_multiple_of(header.subsamp.height());
+    let stride = plane_width.next_multiple_of(align);
+
+    let dct_size = scaled_dct_size(scaling_factor);
+    let decoded_width = plane_width.min(header.width.div_ceil(8) * dct_size);
+    let decoded_height = plane_height.min(header.height.div_ceil(8) * dct_size);
+
+    if decoded_width < plane_width {
+        for row in pixels.chunks_mut(stride).take(decoded_height) {
+            let last_pixel = row[decoded_width - 1];
+            row[decoded_width..plane_width].fill(last_pixel);
+        }
+    }
+
+    let last_row = (decoded_height - 1) * stride;
+    for y in decoded_height..plane_height {
+        pixels.copy_within(last_row..last_row + plane_width, y * stride);
+    }
+}
+
+/// Size of a decoded DCT block (which has size 8 in the JPEG) after scaling.
+fn scaled_dct_size(scaling_factor: ScalingFactor) -> usize {
+    8 * scaling_factor.num / scaling_factor.denom
 }
 
 /// Decompress a JPEG image.
@@ -715,6 +778,57 @@ mod tests {
         let last = guard.iter().rposition(|&b| b != 0xA5);
         println!("guard corrupted: {corrupted} bytes, last at +{last:?}");
         assert!(corrupted == 0);
+    }
+
+    // https://github.com/honzasp/rust-turbojpeg/issues/52
+    #[test]
+    fn test_decompress_to_yuv_scaled_fills_padding() {
+        const FILL: u8 = 0xa5;
+        let scale = ScalingFactor::ONE_EIGHTH;
+        let align = 8;
+
+        // every 8x8 block is decoded into one pixel, so the decoded part of the Y plane is `w`x`h`,
+        // and the rest is padding
+        for (subsamp, w, h) in [
+            (Subsamp::Sub2x1, 3, 2),
+            (Subsamp::Sub2x2, 1, 1),
+            (Subsamp::Sub2x2, 3, 5),
+            (Subsamp::Sub1x2, 2, 3),
+            (Subsamp::Sub4x1, 5, 3),
+            (Subsamp::Sub1x4, 2, 5),
+        ] {
+            let image = Image::mandelbrot(8 * w, 8 * h, PixelFormat::RGB);
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_subsamp(subsamp).unwrap();
+            let jpeg_data = compressor.compress_to_vec(image.as_deref()).unwrap();
+
+            let mut decompressor = Decompressor::new().unwrap();
+            decompressor.set_scaling_factor(scale).unwrap();
+            let mut gray = Image {
+                pixels: vec![0; w * h],
+                width: w, pitch: w, height: h,
+                format: PixelFormat::GRAY,
+            };
+            decompressor.decompress(&jpeg_data, gray.as_deref_mut()).unwrap();
+            let mut yuv = YuvImage {
+                pixels: vec![FILL; yuv_pixels_len(w, align, h, subsamp).unwrap()],
+                width: w, align, height: h, subsamp,
+            };
+            decompressor.decompress_to_yuv(&jpeg_data, yuv.as_deref_mut()).unwrap();
+
+            let plane_width = w.next_multiple_of(subsamp.width());
+            for y in 0..yuv.y_height() {
+                for x in 0..yuv.y_width() {
+                    let expected = if x < plane_width {
+                        gray.pixels[y.min(h - 1) * w + x.min(w - 1)]
+                    } else {
+                        FILL // row alignment is not touched
+                    };
+                    assert_eq!(yuv.pixels[y * yuv.y_width() + x], expected,
+                        "wrong pixel at ({x}, {y}) for {subsamp:?} and size {w}x{h}");
+                }
+            }
+        }
     }
 
     // A JPEG datastream without an image ("tables-only") is valid, but it has no header that we could

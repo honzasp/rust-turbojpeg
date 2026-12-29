@@ -426,6 +426,14 @@ pub enum Error {
     #[error("lossless JPEG image cannot be scaled during decompression")]
     CannotScaleLossless,
 
+    /// When decompressing into YUV, the image was too narrow for the scaling factor.
+    ///
+    /// This happens only when an image with 4:1:1 subsampling ([`Subsamp::Sub4x1`]) that is at most
+    /// 8 pixels wide is decompressed with scaling factor 1/8. TurboJPEG before version 3.2.2 cannot
+    /// do this without reading out of bounds.
+    #[error("JPEG image with 4:1:1 subsampling is too narrow to be decompressed into YUV with scaling factor 1/8")]
+    CannotScaleNarrowYuv,
+
     /// Arguments to a TurboJPEG function were out of bounds.
     #[error("arguments to a TurboJPEG function were out of bounds")]
     OutOfBounds,

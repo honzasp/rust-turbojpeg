@@ -217,14 +217,9 @@ impl Decompressor {
     /// Run a TurboJPEG function that returns 0 on success, applying the warning policy.
     fn run(&mut self, call: impl FnOnce(&mut Handle) -> libc::c_int) -> Result<()> {
         self.warning = None;
-        if call(&mut self.handle) == 0 {
-            return Ok(())
-        }
-        if self.accept_warnings && self.handle.error_is_warning() {
-            self.warning = Some(self.handle.get_error_message());
-            return Ok(())
-        }
-        Err(self.handle.get_error())
+        let res = call(&mut self.handle);
+        self.warning = check_warning(&mut self.handle, res, self.accept_warnings)?;
+        Ok(())
     }
 
     /// Read the JPEG header without decompressing the image.
@@ -248,25 +243,39 @@ impl Decompressor {
     pub fn read_header(&mut self, jpeg_data: &[u8]) -> Result<DecompressHeader> {
         let jpeg_data_len = jpeg_data.len().try_into()
             .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
-        self.run(|handle| unsafe {
-            raw::tj3DecompressHeader(handle.as_ptr(), jpeg_data.as_ptr(), jpeg_data_len)
-        })?;
 
-        let width = self.handle.get(raw::TJPARAM_TJPARAM_JPEGWIDTH);
-        // A fatal error after an accepted warning leaves no header, and its message in the warning.
+        // Always use a new handle, because `tj3DecompressHeader()` is not safe to call repeatedly:
+        //
+        // - It can return without updating the parameters in the handle, and we cannot always tell
+        // from the returned value. We would then return the header of a previous image.
+        // - Before TurboJPEG 3.2.1, it does not reset the handle after a fatal error, so the next call
+        // would continue in the middle of the invalid header.
+        //
+        // https://github.com/honzasp/rust-turbojpeg/issues/55
+        self.warning = None;
+        let mut handle = Handle::new(raw::TJINIT_TJINIT_DECOMPRESS)?;
+        let res = unsafe {
+            raw::tj3DecompressHeader(handle.as_ptr(), jpeg_data.as_ptr(), jpeg_data_len)
+        };
+        self.warning = check_warning(&mut handle, res, self.accept_warnings)?;
+
+        // The width in a new handle is -1 until a header is read.
+        let width = handle.get(raw::TJPARAM_TJPARAM_JPEGWIDTH);
         if width <= 0 {
-            if let Some(message) = self.warning.take() {
-                return Err(Error::TurboJpegError(message))
-            }
+            return Err(match self.warning.take() {
+                // a fatal error after an accepted warning leaves its message in the warning
+                Some(message) => Error::TurboJpegError(message),
+                None => Error::NoImage,
+            })
         }
         let width = width.try_into().map_err(|_| Error::IntegerOverflow("width"))?;
-        let height = self.handle.get(raw::TJPARAM_TJPARAM_JPEGHEIGHT)
+        let height = handle.get(raw::TJPARAM_TJPARAM_JPEGHEIGHT)
             .try_into().map_err(|_| Error::IntegerOverflow("height"))?;
-        let subsamp = Subsamp::from_int(self.handle.get(raw::TJPARAM_TJPARAM_SUBSAMP))?;
-        let colorspace = Colorspace::from_int(self.handle.get(raw::TJPARAM_TJPARAM_COLORSPACE))?;
-        let is_lossless = self.handle.get(raw::TJPARAM_TJPARAM_LOSSLESS) != 0;
-        let is_progressive = self.handle.get(raw::TJPARAM_TJPARAM_PROGRESSIVE) != 0;
-        let is_arithmetic = self.handle.get(raw::TJPARAM_TJPARAM_ARITHMETIC) != 0;
+        let subsamp = Subsamp::from_int(handle.get(raw::TJPARAM_TJPARAM_SUBSAMP))?;
+        let colorspace = Colorspace::from_int(handle.get(raw::TJPARAM_TJPARAM_COLORSPACE))?;
+        let is_lossless = handle.get(raw::TJPARAM_TJPARAM_LOSSLESS) != 0;
+        let is_progressive = handle.get(raw::TJPARAM_TJPARAM_PROGRESSIVE) != 0;
+        let is_arithmetic = handle.get(raw::TJPARAM_TJPARAM_ARITHMETIC) != 0;
         Ok(DecompressHeader {
             width, height, subsamp, colorspace,
             is_lossless, is_progressive, is_arithmetic,
@@ -595,6 +604,22 @@ impl Decompressor {
     }
 }
 
+/// Check the value returned from a TurboJPEG function, which is 0 on success, applying the warning
+/// policy. Returns the accepted warning, if any.
+fn check_warning(
+    handle: &mut Handle,
+    res: libc::c_int,
+    accept_warnings: bool,
+) -> Result<Option<String>> {
+    if res == 0 {
+        Ok(None)
+    } else if accept_warnings && handle.error_is_warning() {
+        Ok(Some(handle.get_error_message()))
+    } else {
+        Err(handle.get_error())
+    }
+}
+
 /// Would `tj3DecompressToYUV8()` read past the end of its temporary buffer?
 ///
 /// See <https://github.com/honzasp/rust-turbojpeg/issues/52>
@@ -835,7 +860,7 @@ mod tests {
     // return. `tj3DecompressHeader()` succeeds and keeps the parameters from the previous image.
     //
     // https://github.com/honzasp/rust-turbojpeg/issues/55
-    #[test] #[ignore]
+    #[test]
     fn test_read_header_tables_only_after_image() {
         let tables_only = [0xff, 0xd8, 0xff, 0xd9]; // SOI, EOI
         let image = Image::mandelbrot(32, 16, PixelFormat::RGB);
@@ -844,19 +869,19 @@ mod tests {
         // without a previous image, this is an error
         let mut decompressor = Decompressor::new().unwrap();
         let result = decompressor.read_header(&tables_only);
-        assert!(result.is_err(), "returned {:?} from a new decompressor", result);
+        assert!(matches!(result, Err(Error::NoImage)), "returned {:?} from a new decompressor", result);
 
         // a previous image must not change that
         decompressor.read_header(&jpeg_data).unwrap();
         let result = decompressor.read_header(&tables_only);
-        assert!(result.is_err(), "returned {:?} after reading an image", result);
+        assert!(matches!(result, Err(Error::NoImage)), "returned {:?} after reading an image", result);
     }
 
     // An accepted warning that is followed by a fatal error must not hide the error, even when the
     // decompressor still has the parameters from the previous image.
     //
     // https://github.com/honzasp/rust-turbojpeg/issues/55
-    #[test] #[ignore]
+    #[test]
     fn test_read_header_fatal_error_after_warning_after_image() {
         let bad_jpeg_data = [
             0xff, 0xd8, // SOI
@@ -871,5 +896,37 @@ mod tests {
         decompressor.read_header(&jpeg_data).unwrap();
         let result = decompressor.read_header(&bad_jpeg_data);
         assert!(result.is_err(), "returned {:?} after reading an image", result);
+    }
+
+    // After an error in the header, the decompressor must be able to read other images.
+    //
+    // https://github.com/honzasp/rust-turbojpeg/issues/55
+    #[test]
+    fn test_reuse_after_header_error() {
+        let bad_jpeg_datas: [&[u8]; 3] = [
+            // SOI, SOF5 (not supported)
+            &[0xff, 0xd8, 0xff, 0xc5, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0],
+            // SOI, SOF0 with size 1x1, EOI (no image data)
+            &[0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xff, 0xd9],
+            // not a JPEG
+            b"hello",
+        ];
+        let image = Image::mandelbrot(32, 16, PixelFormat::RGB);
+        let jpeg_data = Compressor::new().unwrap().compress_to_vec(image.as_deref()).unwrap();
+        let expected = decompress(&jpeg_data, PixelFormat::RGB).unwrap();
+
+        let mut decompressor = Decompressor::new().unwrap();
+        for bad_jpeg_data in bad_jpeg_datas {
+            let mut output = expected.clone();
+            output.pixels.fill(0);
+
+            assert!(decompressor.read_header(bad_jpeg_data).is_err());
+            let header = decompressor.read_header(&jpeg_data).unwrap();
+            assert_eq!((header.width, header.height), (32, 16));
+
+            assert!(decompressor.decompress(bad_jpeg_data, output.as_deref_mut()).is_err());
+            decompressor.decompress(&jpeg_data, output.as_deref_mut()).unwrap();
+            assert_eq!(output.pixels, expected.pixels);
+        }
     }
 }

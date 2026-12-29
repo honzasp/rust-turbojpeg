@@ -417,6 +417,12 @@ pub enum Error {
     #[error("integer value {0:?} overflowed")]
     IntegerOverflow(&'static str),
 
+    /// The JPEG data is valid, but it does not contain an image.
+    ///
+    /// This happens with "tables-only" JPEGs, which contain only quantization or Huffman tables.
+    #[error("JPEG data does not contain an image")]
+    NoImage,
+
     /// When decompressing, the output image is too small for the input JPEG image.
     #[error("output image is too small for image of size {0}x{1}")]
     OutputTooSmall(i32, i32),

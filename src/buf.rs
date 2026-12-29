@@ -47,10 +47,15 @@ impl OwnedBuf {
     /// Allocates a buffer with given length.
     ///
     /// Panics if `len` overflows or if the memory cannot be allocated.
+    ///
+    /// Note that to uphold Rust safety guarantees, we have to zero the allocated memory. This will
+    /// be fixed in version 2.0 of this crate.
     pub fn allocate(len: usize) -> OwnedBuf {
         let ptr = unsafe { raw::tj3Alloc(len as raw::size_t) };
         assert!(!ptr.is_null(), "tj3Alloc() returned null");
-        OwnedBuf { ptr: ptr as *mut u8, len }
+        let mut this = OwnedBuf { ptr: ptr as *mut u8, len };
+        this.as_mut().fill(0);
+        this
     }
 
     /// Creates a new buffer copied from a slice.
@@ -154,9 +159,12 @@ impl<'a> OutputBuf<'a> {
         Self::owned(OwnedBuf::new())
     }
 
-    /// Allocates an owned buffer with given capacity.
-    pub fn allocate_owned(cap: usize) -> OutputBuf<'a> {
-        Self::owned(OwnedBuf::allocate(cap))
+    /// Allocates an owned buffer with given length.
+    ///
+    /// Note that to uphold Rust safety guarantees, we have to zero the allocated memory. This will
+    /// be fixed in version 2.0 of this crate.
+    pub fn allocate_owned(len: usize) -> OutputBuf<'a> {
+        Self::owned(OwnedBuf::allocate(len))
     }
 
     /// Returns the length of the buffer.

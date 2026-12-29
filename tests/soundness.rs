@@ -154,37 +154,46 @@ mod issue_51 {
     }
 }
 
-/// `tj3DecompressToYUVPlanes8()` decodes into a temporary buffer whose rows are `iw` bytes wide
-/// (number of DCT blocks times the scaled DCT size) and then copies `pw` bytes of each row (the
-/// YUV plane width, padded to the MCU size) into the output. When decompressing to YUV with
-/// downscaling, `pw` can be larger than `iw`, and the temporary buffer has rows that the decoder
-/// never writes. As a result:
+/// `tj3DecompressToYUVPlanes8()` decodes into a temporary buffer with the size of the decoded DCT
+/// blocks (`iw` x `ih`, the number of blocks times the scaled DCT size), and then copies the Y plane
+/// with the size of the output (`pw` x `ph`, the scaled image size padded to a multiple of the
+/// sampling factor). With a scaling factor other than 1, the output can be larger than the decoded
+/// blocks. As a result:
 ///
-/// - bytes past the end of the temporary buffer are read (heap buffer over-read), and
-/// - uninitialized heap memory is copied into the padding of the YUV planes in the output.
+/// - if `pw > iw`, bytes past the end of the temporary buffer can be read (heap buffer over-read), and
+/// - if `ph > ih`, uninitialized heap memory can be copied into the padding of the Y plane.
+///
+/// This was fixed in TurboJPEG 3.2.2.
 ///
 /// https://github.com/honzasp/rust-turbojpeg/issues/52
 mod issue_52 {
     use turbojpeg::{Compressor, Decompressor, Image, PixelFormat, ScalingFactor, Subsamp, YuvImage};
     use super::*;
 
-    /// Decompresses a 1x1 JPEG with `subsamp` into YUV, downscaled by `scale`.
-    fn decompress_scaled_yuv(subsamp: Subsamp, scale: ScalingFactor) -> Vec<u8> {
-        let image = Image::mandelbrot(1, 1, PixelFormat::RGB);
+    fn compress(width: usize, height: usize, subsamp: Subsamp) -> Vec<u8> {
+        let image = Image::mandelbrot(width, height, PixelFormat::RGB);
         let mut compressor = Compressor::new().unwrap();
         compressor.set_subsamp(subsamp).unwrap();
-        let jpeg_data = compressor.compress_to_vec(image.as_deref()).unwrap();
+        compressor.compress_to_vec(image.as_deref()).unwrap()
+    }
 
+    /// Allocates a zeroed YUV image.
+    fn zeroed_yuv(width: usize, align: usize, height: usize, subsamp: Subsamp) -> YuvImage<Vec<u8>> {
+        let pixels_len = turbojpeg::yuv_pixels_len(width, align, height, subsamp).unwrap();
+        YuvImage { pixels: vec![0; pixels_len], width, align, height, subsamp }
+    }
+
+    /// Decompresses a JPEG of given size and `subsamp` into YUV, scaled by `scale`.
+    fn decompress_scaled_yuv(
+        width: usize,
+        height: usize,
+        subsamp: Subsamp,
+        scale: ScalingFactor,
+    ) -> Vec<u8> {
+        let jpeg_data = compress(width, height, subsamp);
         let mut decompressor = Decompressor::new().unwrap();
         decompressor.set_scaling_factor(scale).unwrap();
-        let header = decompressor.read_header(&jpeg_data).unwrap().scaled(scale);
-        let mut yuv_image = YuvImage {
-            pixels: vec![0; turbojpeg::yuv_pixels_len(header.width, 1, header.height, subsamp).unwrap()],
-            width: header.width,
-            align: 1,
-            height: header.height,
-            subsamp,
-        };
+        let mut yuv_image = zeroed_yuv(scale.scale(width), 1, scale.scale(height), subsamp);
         decompressor.decompress_to_yuv(&jpeg_data, yuv_image.as_deref_mut()).unwrap();
         yuv_image.pixels
     }
@@ -193,29 +202,69 @@ mod issue_52 {
     fn decompress_to_yuv_scaled_411_reads_in_bounds() {
         // the Y plane is 4 bytes wide, but the temporary buffer has rows of 1 byte and 3 bytes in
         // total, so the copy reads past its end
-        let pixels = decompress_scaled_yuv(Subsamp::Sub4x1, ScalingFactor::ONE_EIGHTH);
+        let pixels = decompress_scaled_yuv(1, 1, Subsamp::Sub4x1, ScalingFactor::ONE_EIGHTH);
         assert_initialized(&pixels);
     }
 
     #[test]
     fn decompress_to_yuv_scaled_420_output_initialized() {
         // the Y plane is 2x2, but the decoder writes only 1x1 of it
-        let pixels = decompress_scaled_yuv(Subsamp::Sub2x2, ScalingFactor::ONE_EIGHTH);
+        let pixels = decompress_scaled_yuv(1, 1, Subsamp::Sub2x2, ScalingFactor::ONE_EIGHTH);
         assert_initialized(&pixels);
     }
 
     #[test]
     fn decompress_to_yuv_scaled_440_output_initialized() {
         // the Y plane is 1x2, but the decoder writes only 1x1 of it
-        let pixels = decompress_scaled_yuv(Subsamp::Sub1x2, ScalingFactor::ONE_EIGHTH);
+        let pixels = decompress_scaled_yuv(1, 1, Subsamp::Sub1x2, ScalingFactor::ONE_EIGHTH);
         assert_initialized(&pixels);
     }
 
     #[test]
     fn decompress_to_yuv_scaled_441_output_initialized() {
         // the Y plane is 1x4, but the decoder writes only 1x2 of it
-        let pixels = decompress_scaled_yuv(Subsamp::Sub1x4, ScalingFactor::ONE_QUARTER);
+        let pixels = decompress_scaled_yuv(1, 1, Subsamp::Sub1x4, ScalingFactor::ONE_QUARTER);
         assert_initialized(&pixels);
+    }
+
+    #[test]
+    fn decompress_to_yuv_scaled_441_multiple_blocks_output_initialized() {
+        // the Y plane is 1x4, but the decoder writes only 1x3 of it (one row from each DCT block)
+        let pixels = decompress_scaled_yuv(8, 24, Subsamp::Sub1x4, ScalingFactor::ONE_EIGHTH);
+        assert_initialized(&pixels);
+    }
+
+    #[test]
+    fn decompress_to_yuv_upscaled_420_output_initialized() {
+        // the Y plane is 10x10, but the decoder writes only 9x9 of it
+        let pixels = decompress_scaled_yuv(8, 8, Subsamp::Sub2x2, ScalingFactor::new(9, 8));
+        assert_initialized(&pixels);
+    }
+
+    #[test]
+    fn decompress_to_yuv_scaled_with_warning_output_initialized() {
+        // without the EOI marker, TurboJPEG decodes the whole image but reports a warning, so we
+        // return an error after the output has been written
+        let mut jpeg_data = compress(1, 1, Subsamp::Sub2x2);
+        assert_eq!(jpeg_data.split_off(jpeg_data.len() - 2), [0xff, 0xd9]);
+
+        let mut decompressor = Decompressor::new().unwrap();
+        decompressor.set_scaling_factor(ScalingFactor::ONE_EIGHTH).unwrap();
+        let mut yuv_image = zeroed_yuv(1, 1, 1, Subsamp::Sub2x2);
+        assert!(decompressor.decompress_to_yuv(&jpeg_data, yuv_image.as_deref_mut()).is_err());
+        assert_initialized(&yuv_image.pixels);
+    }
+
+    #[test]
+    fn decompress_to_yuv_scaled_into_larger_image_output_initialized() {
+        // TurboJPEG lays out the planes using the size of the scaled JPEG and `align`, not using the
+        // size of the output image: the Y plane is 2x2 with a stride of 4
+        let jpeg_data = compress(1, 1, Subsamp::Sub2x2);
+        let mut decompressor = Decompressor::new().unwrap();
+        decompressor.set_scaling_factor(ScalingFactor::ONE_EIGHTH).unwrap();
+        let mut yuv_image = zeroed_yuv(10, 4, 10, Subsamp::Sub2x2);
+        decompressor.decompress_to_yuv(&jpeg_data, yuv_image.as_deref_mut()).unwrap();
+        assert_initialized(&yuv_image.pixels);
     }
 }
 

@@ -2,12 +2,16 @@ use std::{ptr, slice};
 use std::convert::{AsRef, AsMut};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use crate::common::{Error, Result};
+use crate::handle::Handle;
+use crate::raw;
 
 /// Owned buffer with JPEG data.
 ///
 /// This represents a memory slice which is owned by TurboJPEG and can be automatically resized
 /// when used as an output buffer. You can get a `&[u8]` or `&mut [u8]` from this type, or you can
 /// convert it into [`OutputBuf`] using `.into()`.
+// TODO: split `len` and `cap`, to allow allocating the buffer without zeroing the bytes.
 #[derive(Debug)]
 pub struct OwnedBuf {
     ptr: *mut u8,
@@ -85,17 +89,25 @@ impl Drop for OwnedBuf {
 ///   using a borrowed buffer, TurboJPEG cannot resize the buffer, so the operation will fail if the
 ///   output does not fit into the buffer.
 ///
-/// - Owned buffer wraps an [`OwnedBuf`], memory buffer owned by TurboJPEG. This buffer can be
-///   automatically resized to contain the compressed data, so you don't have to worry about its size.
+/// - Owned buffer wraps an [`OwnedBuf`], owned memory buffer allocated by TurboJPEG. We will
+///   automatically reallocate the buffer to the size of the compressed data, so you don't have to
+///   worry about its size.
 ///
 /// The lifetime parameter `'a` tracks the lifetime of the borrowed slice. In the case of owned
 /// buffer, the lifetime can be `'static`.
+///
+/// Due to [a bug][issue-51] in TurboJPEG 3.0, if the length of the borrowed buffer is smaller than
+/// the maximum possible length of the JPEG data, we have to allocate an owned buffer and then copy
+/// its contents into the borrowed buffer, even if the actual JPEG data would in fact fit into the
+/// borrowed buffer.
+///
+/// [issue-51]: https://github.com/honzasp/rust-turbojpeg/issues/51
 #[derive(Debug)]
 pub struct OutputBuf<'a> {
-    pub(crate) ptr: *mut u8,
-    pub(crate) len: usize,
-    pub(crate) is_owned: bool,
-    pub(crate) _phantom: PhantomData<&'a mut [u8]>,
+    ptr: *mut u8,
+    len: usize,
+    is_owned: bool,
+    _phantom: PhantomData<&'a mut [u8]>,
 }
 
 impl<'a> Deref for OutputBuf<'a> {
@@ -137,6 +149,7 @@ impl<'a> OutputBuf<'a> {
     }
 
     /// Creates an empty owned buffer.
+    // TODO: rename this to `empty()` or `new()`
     pub fn new_owned() -> OutputBuf<'a> {
         Self::owned(OwnedBuf::new())
     }
@@ -166,9 +179,7 @@ impl<'a> OutputBuf<'a> {
         if is_owned {
             OwnedBuf { ptr, len }
         } else {
-            unsafe {
-                OwnedBuf::copy_from_slice(slice::from_raw_parts(ptr, len))
-            }
+            OwnedBuf::copy_from_slice(self.as_ref())
         }
     }
 }
@@ -209,4 +220,72 @@ unsafe fn deref_mut<'a>(ptr: *mut u8, len: usize) -> &'a mut [u8] {
     } else {
         &mut []
     }
+}
+
+pub unsafe fn with_output_buf(
+    handle: &mut Handle,
+    max_output_len: usize,
+    output: &mut OutputBuf,
+    f: impl FnOnce(raw::tjhandle, *mut *mut u8, *mut raw::size_t) -> libc::c_int,
+) -> Result<()> {
+    // see:
+    // - https://github.com/honzasp/rust-turbojpeg/issues/50
+    // - https://github.com/honzasp/rust-turbojpeg/issues/51
+    let res =
+        if output.len >= max_output_len {
+            // we can safely let TurboJPEG encode into the passed buffer with NOREALLOC=1
+            handle.set(raw::TJPARAM_TJPARAM_NOREALLOC, 1)?;
+            assert!(!output.ptr.is_null());
+            let mut output_ptr = output.ptr;
+            let mut output_len = output.len as raw::size_t;
+            let res = f(handle.as_ptr(), &mut output_ptr, &mut output_len);
+
+            assert!(
+                output.ptr == output_ptr,
+                "TurboJPEG changed the output pointer (jpegBuf), even though TJPARAM_NOREALLOC was set to 1",
+            );
+            assert!(
+                output_len as usize <= output.len,
+                "TurboJPEG wrote more bytes into the output buffer than it should have",
+            );
+            output.len = output_len as usize;
+
+            res
+        } else {
+            // we have to ignore any buffer that was passed, we need to let TurboJPEG allocate a
+            // new output buffer instead
+            handle.set(raw::TJPARAM_TJPARAM_NOREALLOC, 0)?;
+            let mut output_ptr = ptr::null_mut();
+            let mut output_len = 0;
+            let res = f(handle.as_ptr(), &mut output_ptr, &mut output_len);
+
+            assert!(
+                output_len == 0 || !output_ptr.is_null(),
+                "TurboJPEG reported nonzero output length but the output buffer is null",
+            );
+            let actual_output = OwnedBuf { ptr: output_ptr, len: output_len as usize };
+
+            if res == 0 {
+                if output.is_owned {
+                    // replace the owned buffer with another owned buffer
+                    *output = OutputBuf::owned(actual_output);
+                } else if output.len >= actual_output.len {
+                    // copy from actual to desired output
+                    output[..actual_output.len()].copy_from_slice(&actual_output);
+                } else {
+                    // fpr backward compatiblity, return the same error that TurboJPEG >3.0.x would
+                    // return if the output buffer is not large enough
+                    // TODO: change this to a new variant of the `Error` enum
+                    return Err(Error::TurboJpegError("Buffer passed to JPEG library is too small".to_owned()))
+                }
+            }
+            res
+        };
+
+    if res != 0 {
+        output.len = 0;
+        return Err(handle.get_error())
+    }
+
+    Ok(())
 }

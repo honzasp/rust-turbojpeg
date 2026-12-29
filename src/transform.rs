@@ -1,6 +1,6 @@
 use std::ptr;
 use std::convert::TryInto as _;
-use crate::buf::{OwnedBuf, OutputBuf};
+use crate::buf::{OwnedBuf, OutputBuf, with_output_buf};
 use crate::common::{Error, Result};
 use crate::handle::Handle;
 
@@ -215,6 +215,11 @@ pub struct TransformCrop {
 }
 
 impl Transformer {
+    // TODO: expose the ability to apply multiple transforms on the same input image, which
+    // amortizes the cost of decoding the image
+
+    // TODO: add support for warnings, similar to to `Decompressor`
+
     /// Create a new transformer instance.
     #[doc(alias = "tj3Init")]
     pub fn new() -> Result<Transformer> {
@@ -301,28 +306,33 @@ impl Transformer {
             customFilter: None,
         };
 
-        self.handle.set(
-            raw::TJPARAM_TJPARAM_NOREALLOC,
-            if output.is_owned { 0 } else { 1 } as libc::c_int,
-        )?;
-        let mut output_len = output.len as raw::size_t;
-        let res = unsafe {
-            raw::tj3Transform(
-                self.handle.as_ptr(),
-                jpeg_data.as_ptr(), jpeg_data.len() as raw::size_t,
-                1, &mut output.ptr, &mut output_len,
-                &transform,
-            )
+        // decode the JPEG header and use the information to get an accurate upper bound on the
+        // output buffer size with `tj3TransformBufSize()`
+        let jpeg_data_len = jpeg_data.len().try_into()
+            .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
+        let header_res = unsafe {
+            raw::tj3DecompressHeader(self.handle.as_ptr(), jpeg_data.as_ptr(), jpeg_data_len)
         };
-        output.len = output_len as usize;
-        if res != 0 {
+        if header_res != 0 {
             return Err(self.handle.get_error())
-        } else if output.ptr.is_null() {
-            output.len = 0;
-            return Err(Error::Null)
         }
+        let max_output_len = unsafe {
+            raw::tj3TransformBufSize(self.handle.as_ptr(), &transform) as usize
+        };
 
-        Ok(())
+        unsafe {
+            with_output_buf(
+                &mut self.handle, max_output_len, output,
+                |handle, jpeg_buf, jpeg_size| {
+                    raw::tj3Transform(
+                        handle,
+                        jpeg_data.as_ptr(), jpeg_data_len,
+                        1, jpeg_buf, jpeg_size,
+                        &transform,
+                    )
+                },
+            )
+        }
     }
 
     /// Transforms the `image` into an owned buffer.
@@ -364,7 +374,6 @@ impl Transformer {
         self.transform(transform, jpeg_data, &mut buf)?;
         Ok(buf.len())
     }
-
 }
 
 /// Losslessly transform a JPEG image without recompression.

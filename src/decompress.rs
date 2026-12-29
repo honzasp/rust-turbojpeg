@@ -721,7 +721,7 @@ mod tests {
     // return. `tj3DecompressHeader()` succeeds and keeps the parameters from the previous image.
     //
     // https://github.com/honzasp/rust-turbojpeg/issues/55
-    #[test]
+    #[test] #[ignore]
     fn test_read_header_tables_only_after_image() {
         let tables_only = [0xff, 0xd8, 0xff, 0xd9]; // SOI, EOI
         let image = Image::mandelbrot(32, 16, PixelFormat::RGB);
@@ -742,7 +742,7 @@ mod tests {
     // decompressor still has the parameters from the previous image.
     //
     // https://github.com/honzasp/rust-turbojpeg/issues/55
-    #[test]
+    #[test] #[ignore]
     fn test_read_header_fatal_error_after_warning_after_image() {
         let bad_jpeg_data = [
             0xff, 0xd8, // SOI

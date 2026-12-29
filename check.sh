@@ -17,4 +17,4 @@ for toolchain in $min_version $max_version; do
 done
 
 run cargo +$max_version clippy --locked --all --all-targets
-run cargo +$max_version valgrind test --locked --test soundness
+run cargo +$max_version valgrind test --locked

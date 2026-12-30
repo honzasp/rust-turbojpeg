@@ -700,7 +700,9 @@ mod tests {
     use super::*;
 
     // a grayscale image has only the Y plane, so the U and V planes are empty
-    #[test] #[ignore]
+    //
+    // https://github.com/honzasp/rust-turbojpeg/issues/56
+    #[test]
     fn test_compress_yuv_planes_gray() {
         let (width, height) = (32usize, 16usize);
         let y_plane = vec![128u8; width * height];

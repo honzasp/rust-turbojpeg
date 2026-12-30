@@ -161,8 +161,14 @@ impl<'a> OutputBuf<'a> {
 
     /// Allocates an owned buffer with given length.
     ///
-    /// Note that to uphold Rust safety guarantees, we have to zero the allocated memory. This will
-    /// be fixed in version 2.0 of this crate.
+    /// # Note
+    ///
+    /// Due to questionable API design in TurboJPEG, we cannot safely use a preallocated owned
+    /// buffer as an output for JPEG data, so this function is almost always useless.
+    ///
+    /// Due to questionable API design of this crate, we have to zero the allocated memory.
+    ///
+    /// Both these issues will be fixed in version 2.0 of this crate.
     pub fn allocate_owned(len: usize) -> OutputBuf<'a> {
         Self::owned(OwnedBuf::allocate(len))
     }
@@ -240,7 +246,7 @@ pub unsafe fn with_output_buf(
     // - https://github.com/honzasp/rust-turbojpeg/issues/50
     // - https://github.com/honzasp/rust-turbojpeg/issues/51
     let res =
-        if output.len >= max_output_len {
+        if !output.is_owned && output.len >= max_output_len {
             // we can safely let TurboJPEG encode into the passed buffer with NOREALLOC=1
             handle.set(raw::TJPARAM_TJPARAM_NOREALLOC, 1)?;
             assert!(!output.ptr.is_null());
@@ -280,6 +286,7 @@ pub unsafe fn with_output_buf(
                 } else if output.len >= actual_output.len {
                     // copy from actual to desired output
                     output[..actual_output.len()].copy_from_slice(&actual_output);
+                    output.len = actual_output.len;
                 } else {
                     // fpr backward compatiblity, return the same error that TurboJPEG >3.0.x would
                     // return if the output buffer is not large enough

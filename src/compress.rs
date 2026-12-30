@@ -717,13 +717,14 @@ pub fn compressed_buf_len(width: usize, height: usize, subsamp: Subsamp) -> Resu
 
 #[cfg(test)]
 mod tests {
+    use crate::PixelFormat;
     use super::*;
 
     // a grayscale image has only the Y plane, so the U and V planes are empty
     //
     // https://github.com/honzasp/rust-turbojpeg/issues/56
     #[test]
-    fn test_compress_yuv_planes_gray() {
+    fn compress_yuv_planes_gray() {
         let (width, height) = (32usize, 16usize);
         let y_plane = vec![128u8; width * height];
         let image = YuvPlanesImage {
@@ -746,7 +747,7 @@ mod tests {
     }
 
     #[test]
-    fn test_buf_len_uses_current_subsamp() {
+    fn buf_len_uses_current_subsamp() {
         let (width, height) = (640, 480);
         let mut compressor = Compressor::new().unwrap();
         for subsamp in [Subsamp::None, Subsamp::Sub2x1, Subsamp::Sub2x2, Subsamp::Gray] {
@@ -756,6 +757,28 @@ mod tests {
                 compressed_buf_len(width, height, subsamp).unwrap(),
                 "wrong length for {:?}", subsamp,
             );
+        }
+    }
+
+    #[test]
+    fn compress_to_slice() {
+        let image = Image::mandelbrot(32, 32, PixelFormat::RGB);
+        let mut compressor = Compressor::new().unwrap();
+
+        // compute the length of the produced JPEG
+        let actual_jpeg_len = compressor.compress_to_vec(image.as_deref()).unwrap().len();
+
+        // check that compressing into a slice that is large enough works,
+        for extra_len in [0, 1, 10, 100, 1000, 100_000] {
+            let mut data = vec![0u8; actual_jpeg_len + extra_len];
+            let reported_jpeg_len = compressor.compress_to_slice(image.as_deref(), &mut data).unwrap();
+            assert_eq!(reported_jpeg_len, actual_jpeg_len);
+        }
+
+        // check that compressing into a slice that is too small fails
+        for missing_len in [1, 10, actual_jpeg_len / 2] {
+            let mut data = vec![0u8; actual_jpeg_len - missing_len];
+            compressor.compress_to_slice(image.as_deref(), &mut data).unwrap_err();
         }
     }
 }

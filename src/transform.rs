@@ -404,3 +404,48 @@ pub fn transform(transform: &Transform, jpeg_data: &[u8]) -> Result<OwnedBuf> {
     let mut transformer = Transformer::new()?;
     transformer.transform_to_owned(transform, jpeg_data)
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Image, PixelFormat, Subsamp, compress};
+    use super::*;
+
+    #[test]
+    fn invalid_jpeg() {
+        let jpeg_data = [0xff, 0xd8, 0xff, 0xd9];
+        transform(&Transform::default(), &jpeg_data).unwrap_err();
+    }
+
+    #[test]
+    fn jpeg_larger_than_computed_maximum_size() {
+        // craft a JPEG image that is larger than the maximum buffer size assumed by TurboJPEG
+        let jpeg_data = {
+            let image = Image::mandelbrot(32, 32, PixelFormat::RGB);
+            let mut jpeg_data = compress(image.as_deref(), 95, Subsamp::None).unwrap().to_vec();
+            // insert a comment of 60000 bytes at the start of the JPEG
+            let mut comment = vec![0xff, 0xfe];
+            comment.extend(60002u16.to_be_bytes());
+            comment.extend([b'x'; 60000]);
+            jpeg_data.splice(2..2, comment);
+            jpeg_data
+        };
+
+        let mut transformer = Transformer::new().unwrap();
+        let transform = Transform::default();
+
+        // check that transforms into all owned outputs should succeed, and transforms into a
+        // borrowed buffer that is long enough will also succeed
+        let mut long_data = vec![0u8; 200_000];
+        for mut output in [
+            OutputBuf::new_owned(),
+            OutputBuf::allocate_owned(8192),
+            OutputBuf::borrowed(&mut long_data),
+        ] {
+            transformer.transform(&transform, &jpeg_data, &mut output).unwrap();
+        }
+
+        // check that a transform into a borrowed buffer that is not long enough will fail
+        let mut short_data = vec![0u8; 8192];
+        transformer.transform(&transform, &jpeg_data, &mut OutputBuf::borrowed(&mut short_data)).unwrap_err();
+    }
+}

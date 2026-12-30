@@ -55,6 +55,8 @@ impl Compressor {
 
     /// Enable/disable lossless compression.
     ///
+    /// Lossless compression is not supported with YUV images.
+    ///
     /// # Example
     ///
     /// ```
@@ -80,8 +82,7 @@ impl Compressor {
     /// ```
     #[doc(alias = "TJPARAM_LOSSLESS")]
     pub fn set_lossless(&mut self, enabled: bool) -> Result<()> {
-        self.handle
-            .set(raw::TJPARAM_TJPARAM_LOSSLESS, enabled as libc::c_int)
+        self.handle.set(raw::TJPARAM_TJPARAM_LOSSLESS, enabled as libc::c_int)
     }
 
     /// Set the level of chrominance subsampling of the compressed JPEG images.
@@ -402,6 +403,8 @@ impl Compressor {
         let align = image.align.try_into().map_err(|_| Error::IntegerOverflow("align"))?;
         let height = image.height.try_into().map_err(|_| Error::IntegerOverflow("height"))?;
 
+        self.set_params_for_yuv()?;
+
         unsafe {
             with_output_buf(
                 &mut self.handle, max_output_len, output,
@@ -415,6 +418,22 @@ impl Compressor {
             )
         }
     }
+
+    fn set_params_for_yuv(&mut self) -> Result<()> {
+        // workaround https://github.com/honzasp/rust-turbojpeg/issues/57
+
+        if self.handle.get(raw::TJPARAM_TJPARAM_LOSSLESS) != 0 {
+            // TurboJPEG would return this error, but only after it reads out of bounds
+            return Err(Error::TurboJpegError("Requested features are incompatible".to_owned()))
+        }
+
+        // override the colorspace, which could confuse TurboJPEG into reading out of bounds
+        self.handle.set(raw::TJPARAM_TJPARAM_COLORSPACE, match self.subsamp {
+            Subsamp::Gray => raw::TJCS_TJCS_GRAY as libc::c_int,
+            _ => raw::TJCS_TJCS_YCbCr as libc::c_int,
+        })
+    }
+
 
     /// Compresses the [`YuvImage`] into an owned buffer.
     ///
@@ -515,6 +534,8 @@ impl Compressor {
             image.u_stride.try_into().map_err(|_| Error::IntegerOverflow("u_stride"))?,
             image.v_stride.try_into().map_err(|_| Error::IntegerOverflow("v_stride"))?,
         ];
+
+        self.set_params_for_yuv()?;
 
         unsafe {
             with_output_buf(

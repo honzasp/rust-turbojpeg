@@ -403,6 +403,47 @@ mod issue_49 {
     }
 }
 
+/// https://github.com/honzasp/rust-turbojpeg/issues/57
+mod issue_57 {
+    use turbojpeg::{Colorspace, Compressor, Subsamp, YuvImage, YuvPlanesImage};
+
+    #[test]
+    fn grayscale_image_with_color_colorspace() {
+        let pixels = [128; 32 * 16];
+        let image = YuvImage {
+            pixels: &pixels[..], width: 32, align: 1, height: 16, subsamp: Subsamp::Gray,
+        };
+        let mut compressor = Compressor::new().unwrap();
+        compressor.set_colorspace(Colorspace::YCbCr).unwrap();
+        compressor.compress_yuv_to_vec(image).unwrap();
+    }
+
+    #[test]
+    fn cmyk_colorspace() {
+        let plane = [128; 16 * 16];
+        let image = YuvPlanesImage {
+            y_plane: &plane[..], u_plane: &plane[..], v_plane: &plane[..],
+            width: 16, height: 16,
+            y_stride: 16, u_stride: 16, v_stride: 16,
+            subsamp: Subsamp::None,
+        };
+        let mut compressor = Compressor::new().unwrap();
+        compressor.set_colorspace(Colorspace::CMYK).unwrap();
+        compressor.compress_yuv_planes_to_vec(&image).unwrap();
+    }
+
+    #[test]
+    fn lossless() {
+        let pixels = [128; 96]; // yuv_pixels_len(8, 1, 8, Subsamp::Sub2x2)
+        let image = YuvImage {
+            pixels: &pixels[..], width: 8, align: 1, height: 8, subsamp: Subsamp::Sub2x2,
+        };
+        let mut compressor = Compressor::new().unwrap();
+        compressor.set_lossless(true).unwrap();
+        compressor.compress_yuv_to_vec(image).unwrap_err();
+    }
+}
+
 /// Branches on every byte, so that memcheck reports any byte that is not initialized.
 fn assert_initialized(bytes: &[u8]) {
     let mut count = 0;

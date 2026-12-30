@@ -183,8 +183,8 @@ impl<'a> OutputBuf<'a> {
     /// borrowed slice into a new owned buffer.
     pub fn into_owned(mut self) -> OwnedBuf {
         let OutputBuf { ptr, len, is_owned, .. } = self;
-        self.ptr = ptr::null_mut(); // do not free the pointer in OutputBuf destructor
         if is_owned {
+            self.ptr = ptr::null_mut(); // do not free the pointer in destructor of `self`
             OwnedBuf { ptr, len }
         } else {
             OwnedBuf::copy_from_slice(self.as_ref())
@@ -296,4 +296,38 @@ pub unsafe fn with_output_buf(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_owned_output_into_owned() {
+        // create an owned `OutputBuf`
+        let mut output_buf = OutputBuf::allocate_owned(1000);
+        for i in 0..1000 {
+            output_buf[i] = (i * 13) as u8;
+        }
+
+        // check that `.into_owned()` keeps the buffer unchanged
+        let owned_buf = output_buf.into_owned();
+        assert_eq!(owned_buf.len(), 1000);
+        for i in 0..1000 {
+            assert_eq!(owned_buf[i], (i * 13) as u8);
+        }
+    }
+
+    #[test]
+    fn test_borrowed_output_into_owned() {
+        // generate some data
+        let mut data = (0..1000).map(|i| (i * 17) as u8).collect::<Vec<u8>>();
+
+        // create a borrowed output buf and turn it into an owned buf
+        let output_buf = OutputBuf::borrowed(&mut data);
+        let owned_buf = output_buf.into_owned();
+
+        // check that the owned buf has the same data
+        assert_eq!(owned_buf.as_ref(), data.as_slice());
+    }
 }

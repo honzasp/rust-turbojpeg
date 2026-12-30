@@ -93,7 +93,7 @@ fn find_pkg_config(link_kind: LinkKind) -> Result<Library> {
     println!("Using pkg-config to find libturbojpeg");
 
     let mut cfg = pkg_config::Config::new();
-    cfg.atleast_version("3.0");
+    cfg.atleast_version("3.1");
     match link_kind {
         LinkKind::Static => { cfg.statik(true); },
         LinkKind::Dynamic => { cfg.statik(false); },

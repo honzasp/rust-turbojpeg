@@ -241,9 +241,6 @@ impl Decompressor {
     /// ```
     #[doc(alias = "tj3DecompressHeader")]
     pub fn read_header(&mut self, jpeg_data: &[u8]) -> Result<DecompressHeader> {
-        let jpeg_data_len = jpeg_data.len().try_into()
-            .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
-
         // Always use a new handle, because `tj3DecompressHeader()` is not safe to call repeatedly:
         //
         // - It can return without updating the parameters in the handle, and we cannot always tell
@@ -255,7 +252,7 @@ impl Decompressor {
         self.warning = None;
         let mut handle = Handle::new(raw::TJINIT_TJINIT_DECOMPRESS)?;
         let res = unsafe {
-            raw::tj3DecompressHeader(handle.as_ptr(), jpeg_data.as_ptr(), jpeg_data_len)
+            raw::tj3DecompressHeader(handle.as_ptr(), jpeg_data.as_ptr(), jpeg_data.len())
         };
         self.warning = check_warning(&mut handle, res, self.accept_warnings)?;
 
@@ -456,15 +453,13 @@ impl Decompressor {
         let width: libc::c_int = width.try_into().map_err(|_| Error::IntegerOverflow("width"))?;
         let pitch: libc::c_int = pitch.try_into().map_err(|_| Error::IntegerOverflow("pitch"))?;
         let height: libc::c_int = height.try_into().map_err(|_| Error::IntegerOverflow("height"))?;
-        let jpeg_data_len: raw::size_t = jpeg_data.len().try_into()
-            .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
 
         self.check_output_size(jpeg_data, width, height, None)?;
 
         self.run(|handle| unsafe {
             raw::tj3Decompress8(
                 handle.as_ptr(),
-                jpeg_data.as_ptr(), jpeg_data_len,
+                jpeg_data.as_ptr(), jpeg_data.len(),
                 pixels.as_mut_ptr(), pitch, format as i32,
             )
         })
@@ -518,8 +513,6 @@ impl Decompressor {
         let width: libc::c_int = width.try_into().map_err(|_| Error::IntegerOverflow("width"))?;
         let align: libc::c_int = align.try_into().map_err(|_| Error::IntegerOverflow("align"))?;
         let height: libc::c_int = height.try_into().map_err(|_| Error::IntegerOverflow("height"))?;
-        let jpeg_data_len: raw::size_t = jpeg_data.len().try_into()
-            .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
 
         let header = self.check_output_size(jpeg_data, width, height, Some(subsamp))?;
         if cannot_scale_narrow_yuv(&header, self.scaling_factor) {
@@ -529,7 +522,7 @@ impl Decompressor {
         let res = self.run(|handle| unsafe {
             raw::tj3DecompressToYUV8(
                 handle.as_ptr(),
-                jpeg_data.as_ptr(), jpeg_data_len,
+                jpeg_data.as_ptr(), jpeg_data.len(),
                 pixels.as_mut_ptr(), align,
             )
         });

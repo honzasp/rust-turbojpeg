@@ -265,7 +265,12 @@ fn generate_bindings(library: &Library) -> Result<()> {
         .header("wrapper.h")
         .use_core()
         .ctypes_prefix("libc")
-        .clang_args(&["-target", &target]);
+        .clang_args(&["-target", &target])
+        .size_t_is_usize(true)
+        .formatter(bindgen::Formatter::Prettyplease)
+        .layout_tests(false)
+        .rust_edition(bindgen::RustEdition::Edition2021)
+        .rust_target(bindgen::RustTarget::stable(81, 0).unwrap());
 
     for path in library.include_paths.iter() {
         let path = path.to_str().unwrap();

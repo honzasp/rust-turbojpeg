@@ -712,7 +712,6 @@ pub fn compressed_buf_len(width: usize, height: usize, subsamp: Subsamp) -> Resu
     let width = width.try_into().map_err(|_| Error::IntegerOverflow("width"))?;
     let height = height.try_into().map_err(|_| Error::IntegerOverflow("height"))?;
     let len = unsafe { raw::tj3JPEGBufSize(width, height, subsamp as libc::c_int) };
-    let len = len.try_into().map_err(|_| Error::IntegerOverflow("buf len"))?;
     Ok(len)
 }
 

@@ -308,10 +308,8 @@ impl Transformer {
 
         // decode the JPEG header and use the information to get an accurate upper bound on the
         // output buffer size with `tj3TransformBufSize()`
-        let jpeg_data_len = jpeg_data.len().try_into()
-            .map_err(|_| Error::IntegerOverflow("jpeg_data.len()"))?;
         let header_res = unsafe {
-            raw::tj3DecompressHeader(self.handle.as_ptr(), jpeg_data.as_ptr(), jpeg_data_len)
+            raw::tj3DecompressHeader(self.handle.as_ptr(), jpeg_data.as_ptr(), jpeg_data.len())
         };
         if header_res != 0 {
             return Err(self.handle.get_error())
@@ -326,7 +324,7 @@ impl Transformer {
                 |handle, jpeg_buf, jpeg_size| {
                     raw::tj3Transform(
                         handle,
-                        jpeg_data.as_ptr(), jpeg_data_len,
+                        jpeg_data.as_ptr(), jpeg_data.len(),
                         1, jpeg_buf, jpeg_size,
                         &transform,
                     )

@@ -51,7 +51,7 @@ impl OwnedBuf {
     /// Note that to uphold Rust safety guarantees, we have to zero the allocated memory. This will
     /// be fixed in version 2.0 of this crate.
     pub fn allocate(len: usize) -> OwnedBuf {
-        let ptr = unsafe { raw::tj3Alloc(len as raw::size_t) };
+        let ptr = unsafe { raw::tj3Alloc(len) };
         assert!(!ptr.is_null(), "tj3Alloc() returned null");
         let mut this = OwnedBuf { ptr: ptr as *mut u8, len };
         this.as_mut().fill(0);
@@ -234,7 +234,7 @@ pub unsafe fn with_output_buf(
     handle: &mut Handle,
     max_output_len: usize,
     output: &mut OutputBuf,
-    f: impl FnOnce(raw::tjhandle, *mut *mut u8, *mut raw::size_t) -> libc::c_int,
+    f: impl FnOnce(raw::tjhandle, *mut *mut u8, *mut usize) -> libc::c_int,
 ) -> Result<()> {
     // see:
     // - https://github.com/honzasp/rust-turbojpeg/issues/50
@@ -245,7 +245,7 @@ pub unsafe fn with_output_buf(
             handle.set(raw::TJPARAM_TJPARAM_NOREALLOC, 1)?;
             assert!(!output.ptr.is_null());
             let mut output_ptr = output.ptr;
-            let mut output_len = output.len as raw::size_t;
+            let mut output_len = output.len;
             let res = f(handle.as_ptr(), &mut output_ptr, &mut output_len);
 
             assert!(
@@ -253,10 +253,10 @@ pub unsafe fn with_output_buf(
                 "TurboJPEG changed the output pointer (jpegBuf), even though TJPARAM_NOREALLOC was set to 1",
             );
             assert!(
-                output_len as usize <= output.len,
+                output_len <= output.len,
                 "TurboJPEG wrote more bytes into the output buffer than it should have",
             );
-            output.len = output_len as usize;
+            output.len = output_len;
 
             res
         } else {
@@ -271,7 +271,7 @@ pub unsafe fn with_output_buf(
                 output_len == 0 || !output_ptr.is_null(),
                 "TurboJPEG reported nonzero output length but the output buffer is null",
             );
-            let actual_output = OwnedBuf { ptr: output_ptr, len: output_len as usize };
+            let actual_output = OwnedBuf { ptr: output_ptr, len: output_len };
 
             if res == 0 {
                 if output.is_owned {

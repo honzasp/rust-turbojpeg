@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- BREAKING: Translate `size_t` to `usize` ([#58](https://github.com/honzasp/rust-turbojpeg/issues/58))
+
 ## 1.2.0
 
 - Set `DEP_TURBOJPEG_INCLUDE` in build scripts of dependent packages

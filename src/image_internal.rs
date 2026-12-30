@@ -349,11 +349,10 @@ pub fn yuv_pixels_len(width: usize, align: usize, height: usize, subsamp: Subsam
     let align = align.try_into().map_err(|_| Error::IntegerOverflow("align"))?;
     let height = height.try_into().map_err(|_| Error::IntegerOverflow("height"))?;
     let len = unsafe { raw::tj3YUVBufSize(width, align, height, subsamp as libc::c_int) };
-    match len.try_into() {
-        Ok(0) => Err(Error::OutOfBounds),
-        Ok(len) => Ok(len),
-        Err(_) => Err(Error::IntegerOverflow("yuv size")),
+    if len == 0 {
+        return Err(Error::OutOfBounds)
     }
+    Ok(len)
 }
 
 
@@ -492,11 +491,10 @@ pub fn yuv_plane_len(
             subsamp as libc::c_int,
         )
     };
-    match len.try_into() {
-        Ok(0) => Err(Error::OutOfBounds),
-        Ok(len) => Ok(len),
-        Err(_) => Err(Error::IntegerOverflow("yuv plane size")),
+    if len == 0 {
+        return Err(Error::OutOfBounds)
     }
+    Ok(len)
 }
 
 #[cfg(test)]

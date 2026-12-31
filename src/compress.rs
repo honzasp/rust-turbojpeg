@@ -53,6 +53,10 @@ impl Compressor {
 
     /// Enable/disable lossless compression.
     ///
+    /// This setting applies to pixel images only. [`compress_yuv()`](Self::compress_yuv) and
+    /// [`compress_yuv_planes()`](Self::compress_yuv_planes) ignore it and always produce lossy
+    /// JPEG images, because the lossless mode reads the chrominance planes at full resolution.
+    ///
     /// # Example
     ///
     /// ```
@@ -118,6 +122,11 @@ impl Compressor {
     ///
     /// By default, multichannel images are converted to YCbCr. Not all pixel formats can be
     /// converted into all colorspaces: see the [Colorspace] documentation for details.
+    ///
+    /// This setting applies to pixel images only. [`compress_yuv()`](Self::compress_yuv) and
+    /// [`compress_yuv_planes()`](Self::compress_yuv_planes) ignore it: the colorspace of a YUV
+    /// image follows from its subsampling (`Subsamp::Gray` gives a grayscale JPEG image, any
+    /// other subsampling gives a YCbCr JPEG image).
     ///
     /// # Example
     ///
@@ -411,6 +420,7 @@ impl Compressor {
             if output.is_owned { 0 } else { 1 } as libc::c_int,
         )?;
 
+        let suspended = self.suspend_yuv_params(subsamp)?;
         let mut output_len = output.len as raw::size_t;
         let res = unsafe {
             raw::tj3CompressFromYUV8(
@@ -419,6 +429,7 @@ impl Compressor {
                 &mut output.ptr, &mut output_len,
             )
         };
+        self.restore_yuv_params(suspended);
         output.len = output_len as usize;
         if res != 0 {
             return Err(self.handle.get_error())
@@ -534,6 +545,7 @@ impl Compressor {
             if output.is_owned { 0 } else { 1 } as libc::c_int,
         )?;
 
+        let suspended = self.suspend_yuv_params(image.subsamp)?;
         let mut output_len = output.len as raw::size_t;
         let result = unsafe {
             raw::tj3CompressFromYUVPlanes8(
@@ -546,6 +558,7 @@ impl Compressor {
                 &mut output_len,
             )
         };
+        self.restore_yuv_params(suspended);
         output.len = output_len as usize;
 
         if result != 0 {
@@ -720,4 +733,232 @@ pub fn compressed_buf_len(width: usize, height: usize, subsamp: Subsamp) -> Resu
     let len = unsafe { raw::tj3JPEGBufSize(width, height, subsamp as libc::c_int) };
     let len = len.try_into().map_err(|_| Error::IntegerOverflow("buf len"))?;
     Ok(len)
+}
+
+/// Compressor parameters that must not affect YUV input images, saved while such an image is
+/// compressed.
+struct SuspendedYuvParams {
+    lossless: Option<libc::c_int>,
+    colorspace: Option<libc::c_int>,
+}
+
+impl Compressor {
+    /// Suspend the lossless mode and the colorspace while a YUV image is compressed.
+    ///
+    /// TurboJPEG 3.1.3+ ignores both settings for YUV input images, but bundled TurboJPEG 3.1.0
+    /// reads the chrominance planes according to them. An explicit color colorspace or the
+    /// lossless mode makes it read planes that the image does not have (grayscale images have
+    /// only one plane), and `CMYK`/`YCCK` makes it read a fourth plane and stride that were never
+    /// passed. Safe callers can then get out-of-bounds reads, or wrong output.
+    fn suspend_yuv_params(&mut self, subsamp: Subsamp) -> Result<SuspendedYuvParams> {
+        let lossless = self.handle.get(raw::TJPARAM_TJPARAM_LOSSLESS);
+        let colorspace = self.handle.get(raw::TJPARAM_TJPARAM_COLORSPACE);
+        let mut suspended = SuspendedYuvParams { lossless: None, colorspace: None };
+
+        if lossless != 0 {
+            self.handle.set(raw::TJPARAM_TJPARAM_LOSSLESS, 0)?;
+            suspended.lossless = Some(lossless);
+        }
+
+        // A negative colorspace means that none was set. Its default already matches the
+        // image, and TurboJPEG 3.1 refuses to set it back to that value.
+        if colorspace >= 0 {
+            let effective = if subsamp == Subsamp::Gray {
+                raw::TJCS_TJCS_GRAY
+            } else {
+                raw::TJCS_TJCS_YCbCr
+            } as libc::c_int;
+            if colorspace != effective {
+                if let Err(err) = self.handle.set(raw::TJPARAM_TJPARAM_COLORSPACE, effective) {
+                    self.restore_yuv_params(suspended);
+                    return Err(err);
+                }
+                suspended.colorspace = Some(colorspace);
+            }
+        }
+
+        Ok(suspended)
+    }
+
+    /// Restore the parameters suspended by [`suspend_yuv_params()`](Self::suspend_yuv_params).
+    fn restore_yuv_params(&mut self, suspended: SuspendedYuvParams) {
+        if let Some(lossless) = suspended.lossless {
+            let _ = self.handle.set(raw::TJPARAM_TJPARAM_LOSSLESS, lossless);
+        }
+        if let Some(colorspace) = suspended.colorspace {
+            let _ = self.handle.set(raw::TJPARAM_TJPARAM_COLORSPACE, colorspace);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{decompress, read_header, Colorspace, PixelFormat};
+
+    #[test]
+    fn compress_yuv_ignores_color_colorspace_for_grayscale() {
+        let pixels = vec![128u8; 32 * 16];
+        for colorspace in [Colorspace::RGB, Colorspace::YCbCr, Colorspace::CMYK, Colorspace::YCCK] {
+            let image = YuvImage {
+                pixels: &pixels[..],
+                width: 32,
+                align: 1,
+                height: 16,
+                subsamp: Subsamp::Gray,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_to_vec(image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::Gray, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::Gray);
+            assert_eq!((header.width, header.height), (32, 16));
+        }
+    }
+
+    #[test]
+    fn compress_yuv_planes_accepts_grayscale() {
+        let y_plane = vec![128u8; 32 * 16];
+        for colorspace in [Colorspace::RGB, Colorspace::CMYK] {
+            let image = YuvPlanesImage {
+                y_plane: &y_plane[..],
+                u_plane: &[],
+                v_plane: &[],
+                width: 32,
+                height: 16,
+                y_stride: 32,
+                u_stride: 0,
+                v_stride: 0,
+                subsamp: Subsamp::Gray,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_planes_to_vec(&image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::Gray, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::Gray);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_ignores_cmyk_colorspace() {
+        let pixels = vec![128u8; 16 * 16 * 3];
+        for colorspace in [Colorspace::CMYK, Colorspace::YCCK] {
+            let image = YuvImage {
+                pixels: &pixels[..],
+                width: 16,
+                align: 1,
+                height: 16,
+                subsamp: Subsamp::None,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_to_vec(image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::YCbCr, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::None);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_planes_ignores_cmyk_colorspace() {
+        let plane = vec![128u8; 16 * 16];
+        for colorspace in [Colorspace::CMYK, Colorspace::YCCK] {
+            let image = YuvPlanesImage {
+                y_plane: &plane[..],
+                u_plane: &plane[..],
+                v_plane: &plane[..],
+                width: 16,
+                height: 16,
+                y_stride: 16,
+                u_stride: 16,
+                v_stride: 16,
+                subsamp: Subsamp::None,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_planes_to_vec(&image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::YCbCr, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::None);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_ignores_rgb_and_gray_colorspaces() {
+        let pixels = vec![128u8; 32 * 16 * 3 / 2];
+        for colorspace in [Colorspace::RGB, Colorspace::Gray] {
+            let image = YuvImage {
+                pixels: &pixels[..],
+                width: 32,
+                align: 1,
+                height: 16,
+                subsamp: Subsamp::Sub2x2,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_to_vec(image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::YCbCr, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::Sub2x2);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_ignores_lossless() {
+        let pixels = [128u8; 96];
+        let image = YuvImage {
+            pixels: &pixels[..],
+            width: 8,
+            align: 1,
+            height: 8,
+            subsamp: Subsamp::Sub2x2,
+        };
+        let mut compressor = Compressor::new().unwrap();
+        compressor.set_lossless(true).unwrap();
+        let data = compressor.compress_yuv_to_vec(image).unwrap();
+        let header = read_header(&data).unwrap();
+        assert_eq!(header.colorspace, Colorspace::YCbCr);
+        assert_eq!(header.subsamp, Subsamp::Sub2x2);
+        assert_eq!((header.width, header.height), (8, 8));
+    }
+
+    #[test]
+    fn compress_yuv_restores_lossless_and_colorspace() {
+        let pixels = vec![128u8; 16 * 16 * 3];
+        let rgb = Image::mandelbrot(8, 8, PixelFormat::RGB);
+
+        let mut compressor = Compressor::new().unwrap();
+        compressor.set_lossless(true).unwrap();
+        compressor.set_colorspace(Colorspace::RGB).unwrap();
+        compressor.compress_yuv_to_vec(YuvImage {
+            pixels: &pixels[..],
+            width: 16,
+            align: 1,
+            height: 16,
+            subsamp: Subsamp::None,
+        }).unwrap();
+        let data = compressor.compress_to_vec(rgb.as_deref()).unwrap();
+        let decoded = decompress(&data, PixelFormat::RGB).unwrap();
+        for y in 0..8 {
+            assert_eq!(
+                &decoded.pixels[y * decoded.pitch..][..24],
+                &rgb.pixels[y * rgb.pitch..][..24],
+            );
+        }
+
+        let mut compressor = Compressor::new().unwrap();
+        compressor.set_colorspace(Colorspace::RGB).unwrap();
+        compressor.compress_yuv_to_vec(YuvImage {
+            pixels: &pixels[..],
+            width: 16,
+            align: 1,
+            height: 16,
+            subsamp: Subsamp::None,
+        }).unwrap();
+        let data = compressor.compress_to_vec(rgb.as_deref()).unwrap();
+        let header = read_header(&data).unwrap();
+        assert_eq!(header.colorspace, Colorspace::RGB);
+    }
 }

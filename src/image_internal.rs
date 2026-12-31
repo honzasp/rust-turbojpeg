@@ -441,15 +441,18 @@ impl<T> YuvPlanesImage<T> {
             "Y plane length {} is too small for width {}, height {}, stride {} and subsamp {:?}",
             y_len, width, height, y_stride, subsamp);
 
-        let min_u_plane_len = yuv_plane_len(YuvComponent::U, width, u_stride, height, subsamp).unwrap();
-        assert!(min_u_plane_len <= u_len,
-            "U plane length {} is too small for width {}, height {}, stride {} and subsamp {:?}",
-            u_len, width, height, u_stride, subsamp);
+        // Grayscale images have no chrominance planes, so `yuv_plane_len()` has no size for them.
+        if subsamp != Subsamp::Gray {
+            let min_u_plane_len = yuv_plane_len(YuvComponent::U, width, u_stride, height, subsamp).unwrap();
+            assert!(min_u_plane_len <= u_len,
+                "U plane length {} is too small for width {}, height {}, stride {} and subsamp {:?}",
+                u_len, width, height, u_stride, subsamp);
 
-        let min_v_plane_len = yuv_plane_len(YuvComponent::V, width, v_stride, height, subsamp).unwrap();
-        assert!(min_v_plane_len <= v_len,
-            "V plane length {} is too small for width {}, height {}, stride {} and subsamp {:?}",
-            v_len, width, height, v_stride, subsamp);
+            let min_v_plane_len = yuv_plane_len(YuvComponent::V, width, v_stride, height, subsamp).unwrap();
+            assert!(min_v_plane_len <= v_len,
+                "V plane length {} is too small for width {}, height {}, stride {} and subsamp {:?}",
+                v_len, width, height, v_stride, subsamp);
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.7.0 -- 2027-01-02
 
 - Expose `YuvComponent`
 - Upgrade TurboJPEG to version 3.2.2 (building it from source now requires CMake 3.15)

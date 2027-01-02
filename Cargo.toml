@@ -1,6 +1,6 @@
 [package]
 name = "turbojpeg"
-version = "1.6.1-pre"
+version = "1.7.0"
 edition = "2021"
 resolver = "2"
 

@@ -1,4 +1,5 @@
 /target
+/audit
 /dev
 .*.swp
 Session.vim

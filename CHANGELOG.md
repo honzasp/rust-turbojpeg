@@ -4,6 +4,36 @@
 
 - Expose `YuvComponent`
 - Upgrade TurboJPEG to version 3.2.2 (building it from source now requires CMake 3.15)
+- Require TurboJPEG 3.1 or newer when linking to a library found with `pkg-config`
+- Upgrade `turbojpeg-sys` (reexported as `turbojpeg::raw`) to version 2.0, which translates `size_t`
+  to `usize` and removes `raw::size_t`
+- Fix soundness bugs:
+    - Zero the memory allocated by `OwnedBuf::allocate()` and `OutputBuf::allocate_owned()`, which
+      was previously exposed uninitialized ([#49](https://github.com/honzasp/rust-turbojpeg/issues/49))
+    - Never pass a preallocated owned `OutputBuf` to TurboJPEG, which could free the buffer while it
+      was still in use or write past its end. An owned `OutputBuf` is now always replaced with a new
+      buffer ([#50](https://github.com/honzasp/rust-turbojpeg/issues/50))
+    - Fix a buffer overflow with TurboJPEG 3.0 when the output slice was shorter than the maximum
+      JPEG size. In this case, the JPEG is now written into a temporary buffer and copied
+      ([#51](https://github.com/honzasp/rust-turbojpeg/issues/51))
+    - Fix an out-of-bounds read and uninitialized memory in the output of
+      `Decompressor::decompress_to_yuv()` with a scaling factor. Images with 4:1:1 subsampling that
+      are at most 8 pixels wide now return `Error::CannotScaleNarrowYuv` with scaling factor 1/8
+      ([#52](https://github.com/honzasp/rust-turbojpeg/issues/52))
+    - Don't expose uninitialized memory in `OutputBuf` after an error
+      ([#53](https://github.com/honzasp/rust-turbojpeg/issues/53))
+    - Fix out-of-bounds reads when compressing YUV images after `Compressor::set_colorspace()` or
+      `Compressor::set_lossless()`. YUV images are now always compressed as YCbCr or grayscale
+      ([#57](https://github.com/honzasp/rust-turbojpeg/issues/57))
+    - Fix memory corruption on 64-bit Windows caused by a wrong size of `size_t` in the pregenerated
+      bindings ([#58](https://github.com/honzasp/rust-turbojpeg/issues/58))
+- Fix `Compressor::buf_len()` to respect `Compressor::set_subsamp()`
+  ([#54](https://github.com/honzasp/rust-turbojpeg/issues/54))
+- Fix `Decompressor::read_header()` to never return the header of a previous image, and add
+  `Error::NoImage` for JPEGs that contain only tables
+  ([#55](https://github.com/honzasp/rust-turbojpeg/issues/55))
+- Fix a panic when compressing grayscale images with `compress_yuv_planes()`
+  ([#56](https://github.com/honzasp/rust-turbojpeg/issues/56))
 
 ## 1.6.0 -- 2026-12-13
 

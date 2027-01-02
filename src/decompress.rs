@@ -766,7 +766,7 @@ mod tests {
     use crate::{Compressor, yuv_pixels_len};
     use super::*;
 
-    // https://github.com/honzasp/rust-turbojpeg/issues/54
+    // https://github.com/honzasp/rust-turbojpeg/issues/47
     #[test]
     fn test_decompress_to_yuv_subsamp_mismatch() {
         let (w, h) = (32usize, 16usize);

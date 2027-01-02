@@ -6,7 +6,7 @@ work with JPEG files in Rust, you should use the high-level bindings from the
 
 [libjpeg-turbo]: https://libjpeg-turbo.org/
 
-These bindings are for TurboJPEG version 3.0 and use the new API (prefixed with
+These bindings are for TurboJPEG version 3 and use the new API (prefixed with
 `tj3`). Note that most package managers for Linux have only TurboJPEG 2.0 or
 2.1.
 

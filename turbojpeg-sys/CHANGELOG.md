@@ -6,6 +6,11 @@
 - BREAKING: Upgrade to TurboJPEG version 3.2.2
     - `TJCS` is now a signed integer
     - Building from source now requires CMake 3.15
+    - Add `tj3InitVersion()`, `TURBOJPEG_VERSION_NUMBER`, `TJSAMP_TJSAMP_410`, `TJSAMP_TJSAMP_24` and
+      `TJCS_TJCS_DEFAULT`
+- BREAKING: Require TurboJPEG 3.1 or newer when using `pkg-config`
+- Upgrade `bindgen` to version 0.73
+- Rerun the build script when the bundled TurboJPEG sources or `wrapper.h` change
 
 ## 1.2.0
 

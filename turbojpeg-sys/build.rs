@@ -151,6 +151,8 @@ fn build_vendor(link_kind: LinkKind) -> Result<Library> {
     }
 
     let source_path = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?).join("libjpeg-turbo");
+    println!("cargo:rerun-if-changed={}", source_path.display());
+
     let mut cmake = cmake::Config::new(source_path);
     cmake.configure_arg(format!("-DENABLE_SHARED={}", matches!(link_kind, LinkKind::Dynamic) as u32));
     cmake.configure_arg(format!("-DENABLE_STATIC={}", !matches!(link_kind, LinkKind::Dynamic) as u32));
@@ -271,6 +273,7 @@ fn generate_bindings(library: &Library) -> Result<()> {
         .layout_tests(false)
         .rust_edition(bindgen::RustEdition::Edition2021)
         .rust_target(bindgen::RustTarget::stable(81, 0).unwrap());
+    println!("cargo:rerun-if-changed=wrapper.h");
 
     for path in library.include_paths.iter() {
         let path = path.to_str().unwrap();

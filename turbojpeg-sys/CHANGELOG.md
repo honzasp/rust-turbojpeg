@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 2.0.0 -- 2027-01-02
 
 - BREAKING: Translate `size_t` to `usize` ([#58](https://github.com/honzasp/rust-turbojpeg/issues/58))

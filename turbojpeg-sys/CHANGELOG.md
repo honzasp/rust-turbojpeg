@@ -3,6 +3,9 @@
 ## Unreleased
 
 - BREAKING: Translate `size_t` to `usize` ([#58](https://github.com/honzasp/rust-turbojpeg/issues/58))
+- BREAKING: Upgrade to TurboJPEG version 3.2.2
+    - `TJCS` is now a signed integer
+    - Building from source now requires CMake 3.15
 
 ## 1.2.0
 

@@ -27,7 +27,7 @@ exclude = [
     "libjpeg-turbo/doxygen*",
 
     "libjpeg-turbo/fuzz/",
-    "libjpeg-turbo/java/",
+    "libjpeg-turbo/jna/",
     "libjpeg-turbo/testimages/",
 ]
 

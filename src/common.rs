@@ -328,7 +328,7 @@ pub enum Colorspace {
     /// JPEG images can be decompressed to any of the extended RGB pixel formats or grayscale, but
     /// they cannot be decompressed to YUV images.
     #[doc(alias = "TJCS_RGB")]
-    RGB = raw::TJCS_TJCS_RGB,
+    RGB = raw::TJCS_TJCS_RGB as u32,
 
     /// YCbCr colorspace.
     ///
@@ -344,7 +344,7 @@ pub enum Colorspace {
     /// to any of the extended RGB pixel formats or grayscale, or they can be decompressed to YUV
     /// planar images.
     #[doc(alias = "TJCS_YCbCr")]
-    YCbCr = raw::TJCS_TJCS_YCbCr,
+    YCbCr = raw::TJCS_TJCS_YCbCr as u32,
 
     /// Grayscale colorspace.
     ///
@@ -353,7 +353,7 @@ pub enum Colorspace {
     /// any of the extended RGB pixel formats or grayscale, or they can be decompressed to YUV
     /// planar images.
     #[doc(alias = "TJCS_GRAY")]
-    Gray = raw::TJCS_TJCS_GRAY,
+    Gray = raw::TJCS_TJCS_GRAY as u32,
 
     /// CMYK colorspace.
     ///
@@ -361,7 +361,7 @@ pub enum Colorspace {
     /// reordered into image planes, but no colorspace conversion or subsampling is performed. CMYK
     /// JPEG images can only be decompressed to CMYK pixels.
     #[doc(alias = "TJCS_CMYK")]
-    CMYK = raw::TJCS_TJCS_CMYK,
+    CMYK = raw::TJCS_TJCS_CMYK as u32,
 
     /// YCCK colorspace.
     ///
@@ -371,18 +371,19 @@ pub enum Colorspace {
     /// components in the YCCK pixels can be subsampled without incurring major perceptual loss.
     /// YCCK JPEG images can only be compressed from and decompressed to CMYK pixels.
     #[doc(alias = "TJCS_YCCK")]
-    YCCK = raw::TJCS_TJCS_YCCK,
+    YCCK = raw::TJCS_TJCS_YCCK as u32,
 }
 
 impl Colorspace {
     pub(crate) fn from_int(colorspace: libc::c_int) -> Result<Colorspace> {
-        Ok(match colorspace as libc::c_uint {
+        // `TJCS` is unsigned before TurboJPEG 3.2 and signed since then
+        Ok(match colorspace as raw::TJCS {
             raw::TJCS_TJCS_RGB => Colorspace::RGB,
             raw::TJCS_TJCS_YCbCr => Colorspace::YCbCr,
             raw::TJCS_TJCS_GRAY => Colorspace::Gray,
             raw::TJCS_TJCS_CMYK => Colorspace::CMYK,
             raw::TJCS_TJCS_YCCK => Colorspace::YCCK,
-            other => return Err(Error::BadColorspace(other)),
+            other => return Err(Error::BadColorspace(other as u32)),
         })
     }
 }

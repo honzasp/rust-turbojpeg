@@ -26,8 +26,8 @@ impl Handle {
         msg.to_string_lossy().into_owned()
     }
 
-    /// Whether the last error was a warning. TurboJPEG also reports a fatal error as a warning when
-    /// a warning preceded it.
+    /// Whether the last error was a warning. TurboJPEG before 3.2.2 also reports a fatal error as a
+    /// warning when a warning preceded it.
     pub fn error_is_warning(&mut self) -> bool {
         let code = unsafe { raw::tj3GetErrorCode(self.ptr) };
         code == raw::TJERR_TJERR_WARNING as libc::c_int

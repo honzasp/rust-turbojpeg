@@ -444,6 +444,139 @@ mod issue_57 {
     }
 }
 
+// https://github.com/honzasp/rust-turbojpeg/pull/59
+mod issue_59 {
+    use turbojpeg::{Colorspace, Subsamp, Compressor, YuvImage, YuvPlanesImage, Error, read_header};
+
+    #[test]
+    fn compress_yuv_ignores_color_colorspace_for_grayscale() {
+        let pixels = vec![128u8; 32 * 16];
+        for colorspace in [Colorspace::RGB, Colorspace::YCbCr, Colorspace::CMYK, Colorspace::YCCK] {
+            let image = YuvImage {
+                pixels: &pixels[..],
+                width: 32,
+                align: 1,
+                height: 16,
+                subsamp: Subsamp::Gray,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_to_vec(image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::Gray, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::Gray);
+            assert_eq!((header.width, header.height), (32, 16));
+        }
+    }
+
+    #[test]
+    fn compress_yuv_planes_accepts_grayscale() {
+        let y_plane = vec![128u8; 32 * 16];
+        for colorspace in [Colorspace::RGB, Colorspace::CMYK] {
+            let image = YuvPlanesImage {
+                y_plane: &y_plane[..],
+                u_plane: &[],
+                v_plane: &[],
+                width: 32,
+                height: 16,
+                y_stride: 32,
+                u_stride: 0,
+                v_stride: 0,
+                subsamp: Subsamp::Gray,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_planes_to_vec(&image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::Gray, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::Gray);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_ignores_cmyk_colorspace() {
+        let pixels = vec![128u8; 16 * 16 * 3];
+        for colorspace in [Colorspace::CMYK, Colorspace::YCCK] {
+            let image = YuvImage {
+                pixels: &pixels[..],
+                width: 16,
+                align: 1,
+                height: 16,
+                subsamp: Subsamp::None,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_to_vec(image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::YCbCr, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::None);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_planes_ignores_cmyk_colorspace() {
+        let plane = vec![128u8; 16 * 16];
+        for colorspace in [Colorspace::CMYK, Colorspace::YCCK] {
+            let image = YuvPlanesImage {
+                y_plane: &plane[..],
+                u_plane: &plane[..],
+                v_plane: &plane[..],
+                width: 16,
+                height: 16,
+                y_stride: 16,
+                u_stride: 16,
+                v_stride: 16,
+                subsamp: Subsamp::None,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_planes_to_vec(&image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::YCbCr, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::None);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_ignores_rgb_and_gray_colorspaces() {
+        let pixels = vec![128u8; 32 * 16 * 3 / 2];
+        for colorspace in [Colorspace::RGB, Colorspace::Gray] {
+            let image = YuvImage {
+                pixels: &pixels[..],
+                width: 32,
+                align: 1,
+                height: 16,
+                subsamp: Subsamp::Sub2x2,
+            };
+            let mut compressor = Compressor::new().unwrap();
+            compressor.set_colorspace(colorspace).unwrap();
+            let data = compressor.compress_yuv_to_vec(image).unwrap();
+            let header = read_header(&data).unwrap();
+            assert_eq!(header.colorspace, Colorspace::YCbCr, "set_colorspace({:?})", colorspace);
+            assert_eq!(header.subsamp, Subsamp::Sub2x2);
+        }
+    }
+
+    #[test]
+    fn compress_yuv_rejects_lossless() {
+        let pixels = [128u8; 96];
+        let image = YuvImage {
+            pixels: &pixels[..],
+            width: 8,
+            align: 1,
+            height: 8,
+            subsamp: Subsamp::Sub2x2,
+        };
+        let mut compressor = Compressor::new().unwrap();
+        compressor.set_lossless(true).unwrap();
+        let err = compressor.compress_yuv_to_vec(image).unwrap_err();
+        let Error::TurboJpegError(msg) = err else {
+            panic!("Unexpected error: {:?}", err);
+        };
+        assert_eq!(msg, "Requested features are incompatible");
+    }
+}
+
 /// Branches on every byte, so that memcheck reports any byte that is not initialized.
 fn assert_initialized(bytes: &[u8]) {
     let mut count = 0;
